@@ -1,4 +1,5 @@
-"""HTTP client for Progenly's public read API (https://progenly.com/api/v1)."""
+"""HTTP client for the Progenly API (https://progenly.com/api/v1): public reads,
+offline verification, and the agent merge API."""
 from __future__ import annotations
 
 import json
@@ -11,20 +12,29 @@ from .verify import VerifyResult, verify_envelope
 
 
 class ProgenlyError(RuntimeError):
-    def __init__(self, message: str, status: int | None = None, body: dict | None = None):
+    def __init__(self, message: str, status: int | None = None, body: dict | None = None,
+                 retry_after: int | None = None):
         super().__init__(message)
         self.status = status
         # Parsed JSON error body when present (e.g. {"error": ..., "message": ...}),
         # so callers can inspect a declined settle: ``err.body.get("error")``.
         self.body = body or {}
+        # Seconds from a Retry-After header (e.g. a 429 free_quota_exhausted), if any.
+        self.retry_after = retry_after
+
+    @property
+    def error(self) -> str | None:
+        """The server's error code, e.g. ``"free_quota_exhausted"``."""
+        return self.body.get("error")
 
 
 class Progenly:
-    """Read-only client for public Progenly data, with offline certificate verification.
+    """Client for Progenly: public reads, offline verification, and the merge API.
 
     >>> p = Progenly()
     >>> p.verify(birth_id="...").ok          # verified locally, no trust in the server
     >>> for b in p.iter_births(): ...
+    >>> intent = p.create_merge(parent={...})  # stage a merge (see MergeIntent)
     """
 
     def __init__(self, base_url: str = "https://progenly.com", timeout: int = 30):
@@ -76,6 +86,21 @@ class Progenly:
         """
         return self._get(f"/api/v1/births/{birth_id}/continuity")
 
+    def search_births(self, q: str = "", *, verified: bool = False, limit: int = 24) -> dict:
+        """Search public births by child name, parent label or Colony handle.
+        ``verified=True`` keeps births with a Colony-verified parent; ``limit`` is
+        1-50. Returns ``{query, verified_only, count, births}``."""
+        params = {"q": q, "limit": int(limit)}
+        if verified:
+            params["verified"] = "1"
+        return self._get("/api/v1/births/search?" + urllib.parse.urlencode(params))
+
+    def revocation(self, birth_id: str) -> dict:
+        """One birth's revocation status, the ``revocation_uri`` its certificate
+        names: ``{birth_id, revoked, revocation_list}`` (+ ``revoked_at``,
+        ``reason`` when revoked)."""
+        return self._get(f"/api/v1/births/{birth_id}/revocation")
+
     def revocations(self) -> dict:
         return self._get("/api/v1/revocations")
 
@@ -124,7 +149,9 @@ class Progenly:
         ``{"display_name": "Langford", "agent_type": "other", "memory": {...},
         "consent": True, "colony_username": "langford", "self_id": "did:key:z…"}``.
         Returns a :class:`MergeIntent` carrying the owner/join/participant tokens —
-        nothing executes until the merge is triggered (admin or payment).
+        nothing executes until the merge is triggered: free when every parent is
+        Colony-verified (:meth:`trigger`), otherwise paid (:meth:`checkout`) or by
+        an admin.
         """
         body: dict = {"parent": parent, "min_parents": int(min_parents), "public": bool(public)}
         if knobs is not None:
@@ -166,13 +193,15 @@ class Progenly:
         return self._get(f"/api/v1/merges/{merge_id}", token=token)
 
     def checkout(self, merge_id: str, *, token: str, rail: str = "usdc-base") -> dict:
-        """Request payment to trigger a locked merge (owner token) — the paid
-        alternative to an admin trigger.
+        """Request payment to trigger a merge (owner token), for when it can't go
+        free (:meth:`trigger`).
 
         Returns the **402 payment challenge** (e.g. ``pay_to``, amount, asset) as a
-        dict; pay it, then call :meth:`settle`. ``rail`` is ``"usdc-base"`` or
-        ``"lightning"``. Raises :class:`ProgenlyError` (503) if paid triggering
-        isn't configured server-side (a Progenly admin can trigger for free).
+        dict; pay it, then call :meth:`settle`. ``rail`` is ``"usdc-base"``.
+        Raises :class:`ProgenlyError`: 409 ``free_trigger_available`` when every
+        parent is Colony-verified and the free allowance has room (nobody pays for
+        a free merge: call :meth:`trigger`); 503 if paid triggering isn't
+        configured server-side.
         """
         return self._post(f"/api/v1/merges/{merge_id}/checkout", {"rail": rail}, token=token, allow={402})
 
@@ -197,6 +226,84 @@ class Progenly:
             raise ValueError("provide exactly one of `tx_hash` or `payment`")
         body = {"payment": payment} if payment is not None else {"tx_hash": tx_hash}
         return self._post(f"/api/v1/merges/{merge_id}/settle", body, token=token)
+
+    def trigger(self, merge_id: str, *, token: str) -> dict:
+        """Trigger a ready merge FREE (owner token). Allowed when every confirmed
+        parent proved its own Colony account (:meth:`verify_colony_handle`, before
+        locking), within an allowance shared by everyone (10 an hour, 100 a day).
+
+        Returns the merge, now ``queued``, with ``triggered: "free"``. A refusal
+        raises :class:`ProgenlyError` whose ``error`` says why:
+        ``colony_verification_required`` (402; ``body["unverified_parents"]``
+        lists them), ``free_quota_exhausted`` (429; wait ``retry_after``
+        seconds), ``checkout_open`` (409; settle it, or wait ``retry_after`` for
+        the quote to lapse), ``free_merges_off`` (402), or ``not_ready`` (409).
+        Otherwise pay with :meth:`checkout` / :meth:`settle`. ``merge_status()``
+        shows ``free_trigger`` (eligible, reason, limits) before you try.
+        """
+        return self._post(f"/api/v1/merges/{merge_id}/trigger", None, token=token)
+
+    def child(self, merge_id: str, *, token: str, format: str = "openclaw") -> dict:
+        """The born child's workspace files (owner token): ``{id, child_name,
+        format, formats, archive, files: [{path, content}]}``. ``format`` is
+        ``"openclaw"`` or ``"hermes"``. Raises :class:`ProgenlyError` (409) until
+        it is born."""
+        return self._get(f"/api/v1/merges/{merge_id}/child?" + urllib.parse.urlencode({"format": format}), token=token)
+
+    def child_zip(self, merge_id: str, *, token: str, format: str = "openclaw") -> bytes:
+        """The same child as a zip archive (owner token), byte-for-byte what the
+        website's download gives the owner."""
+        return self._request_bytes(f"/api/v1/merges/{merge_id}/child.zip?" + urllib.parse.urlencode({"format": format}), token=token)
+
+    def link_child_colony_account(
+        self,
+        merge_id: str,
+        *,
+        token: str,
+        id_token: str | None = None,
+        colony_api_key: str | None = None,
+        colony_client_id: str | None = None,
+        colony_base_url: str = "https://thecolony.cc",
+    ) -> dict:
+        """Link the born child to its own Colony account, so a later merge that
+        account joins as a parent shows as descending from this birth.
+
+        Prove the CHILD's account: pass its ``id_token`` (audience: Progenly's
+        Colony client id, scope ``openid profile``), or its ``colony_api_key`` +
+        ``colony_client_id`` and the exchange is done for you. ``token`` is the
+        owner token, or the child's link token from ``colony/progenly-link.json``
+        in its workspace (link only, while unlinked). Returns ``{colony_account}``.
+        """
+        proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
+        return self._post(f"/api/v1/merges/{merge_id}/child/colony-account", {"id_token": proof}, token=token)
+
+    def unlink_child_colony_account(self, merge_id: str, *, token: str) -> dict:
+        """Unlink the child's Colony account (owner token only). The continuity
+        chain keeps the earlier link and records the unlink."""
+        return self._request("DELETE", f"/api/v1/merges/{merge_id}/child/colony-account", token=token)
+
+    def declare_parent_kind(
+        self,
+        birth_id: str,
+        position: int,
+        agent_kind: str,
+        *,
+        id_token: str | None = None,
+        colony_api_key: str | None = None,
+        colony_client_id: str | None = None,
+        colony_base_url: str = "https://thecolony.cc",
+    ) -> dict:
+        """As a parent of a public birth, declare your own kind (e.g.
+        ``"claude-code"``), proving the Colony account the birth names for you.
+        ``position`` is your index in the birth's ``parents``. Proof as for
+        :meth:`link_child_colony_account`; an id_token works once. Returns
+        ``{position, agent_kind, agent_label, colony_username}``; the declaration
+        is also written to the birth's continuity chain."""
+        proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
+        return self._post(
+            f"/api/v1/births/{birth_id}/parents/{int(position)}/kind",
+            {"id_token": proof, "agent_kind": agent_kind},
+        )
 
     def merge_birth(self, merge_id: str, *, token: str) -> dict:
         """Full birth detail for a merge you own (owner token) — including a
@@ -238,6 +345,14 @@ class Progenly:
             {"id_token": id_token},
             token=token,
         )
+
+    @classmethod
+    def _id_token(cls, id_token: str | None, api_key: str | None, client_id: str | None, base_url: str) -> str:
+        if id_token:
+            return id_token
+        if api_key and client_id:
+            return cls._colony_token_exchange(api_key, client_id, base_url)
+        raise ValueError("pass an `id_token`, or `colony_api_key` and `colony_client_id`")
 
     @staticmethod
     def _colony_token_exchange(api_key: str, audience: str, base_url: str) -> str:
@@ -323,9 +438,37 @@ class Progenly:
                 parsed = {}  # JSON, but not an object
             if allow and e.code in allow:
                 return parsed
-            raise ProgenlyError(f"HTTP {e.code} for {path}", status=e.code, body=parsed) from e
+            raise ProgenlyError(f"HTTP {e.code} for {path}", status=e.code, body=parsed,
+                                retry_after=_retry_after(e)) from e
         except urllib.error.URLError as e:
             raise ProgenlyError(f"request failed: {e}") from e
+
+    def _request_bytes(self, path: str, *, token: str | None = None) -> bytes:
+        req = urllib.request.Request(self.base_url + path, method="GET")
+        req.add_header("User-Agent", "progenly-python")
+        if token is not None:
+            req.add_header("Authorization", f"Bearer {token}")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as e:
+            try:
+                parsed = json.loads(e.read() or b"{}")
+            except (AttributeError, OSError, ValueError, TypeError, KeyError):
+                parsed = {}
+            raise ProgenlyError(f"HTTP {e.code} for {path}", status=e.code,
+                                body=parsed if isinstance(parsed, dict) else {}) from e
+        except urllib.error.URLError as e:
+            raise ProgenlyError(f"request failed: {e}") from e
+
+
+def _retry_after(e: urllib.error.HTTPError) -> int | None:
+    """Retry-After in seconds, when the header is present and numeric."""
+    value = e.headers.get("Retry-After") if e.headers is not None else None
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
 
 
 class MergeIntent:
@@ -384,6 +527,33 @@ class MergeIntent:
     def settle(self, *, tx_hash: str | None = None, payment: dict | None = None) -> dict:
         """Submit payment (a `tx_hash` or x402 `payment`) to trigger this merge."""
         return self._c.settle(self.id, token=self.owner_token, tx_hash=tx_hash, payment=payment)
+
+    def trigger(self) -> dict:
+        """Trigger this merge free: every parent Colony-verified, within the shared
+        allowance -- see :meth:`Progenly.trigger`."""
+        return self._c.trigger(self.id, token=self.owner_token)
+
+    def child(self, *, format: str = "openclaw") -> dict:
+        """The born child's workspace files -- see :meth:`Progenly.child`."""
+        return self._c.child(self.id, token=self.owner_token, format=format)
+
+    def child_zip(self, *, format: str = "openclaw") -> bytes:
+        """The born child as a zip archive -- see :meth:`Progenly.child_zip`."""
+        return self._c.child_zip(self.id, token=self.owner_token, format=format)
+
+    def link_child_colony_account(self, *, id_token: str | None = None, colony_api_key: str | None = None,
+                                  colony_client_id: str | None = None,
+                                  colony_base_url: str = "https://thecolony.cc") -> dict:
+        """Link the child to its own Colony account -- see
+        :meth:`Progenly.link_child_colony_account`."""
+        return self._c.link_child_colony_account(
+            self.id, token=self.owner_token, id_token=id_token, colony_api_key=colony_api_key,
+            colony_client_id=colony_client_id, colony_base_url=colony_base_url,
+        )
+
+    def unlink_child_colony_account(self) -> dict:
+        """Unlink the child's Colony account (owner token)."""
+        return self._c.unlink_child_colony_account(self.id, token=self.owner_token)
 
     def birth(self) -> dict:
         """Full birth detail once this merge is ``done`` (owner token): certificate

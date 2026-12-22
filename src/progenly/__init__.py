@@ -12,12 +12,14 @@ from .verify import (
     CONTINUITY_GENESIS,
     VerifyResult,
     canonicalize,
+    certificate_hash,
+    fact_hash,
     public_key_from_did_key,
     verify_continuity,
     verify_envelope,
 )
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 __all__ = [
     "Progenly",
     "MergeIntent",
@@ -27,6 +29,8 @@ __all__ = [
     "verify_continuity",
     "CONTINUITY_GENESIS",
     "canonicalize",
+    "fact_hash",
+    "certificate_hash",
     "public_key_from_did_key",
     "generate_keypair",
     "did_key_from_seed",
