@@ -30,6 +30,8 @@ def captured(monkeypatch):
         body = queue.pop(0)
         if isinstance(body, Exception):
             raise body
+        if isinstance(body, bytes):
+            return _Resp(body)  # a raw (non-JSON) response, e.g. a zip
         return _Resp(json.dumps(body).encode("utf-8"))
 
     monkeypatch.setattr(client_urllib.request, "urlopen", fake_urlopen)
@@ -415,3 +417,142 @@ def test_colony_token_exchange_url_error(captured):
     queue.append(urllib.error.URLError("boom"))
     with pytest.raises(ProgenlyError):
         Progenly().verify_colony_handle("m", "p", colony_api_key="k", colony_client_id="c", token="t")
+
+
+# ---- 0.5.0: free trigger, child files, child account link, kinds, search ----
+
+def _intent(queue):
+    queue.append({"id": "m9", "owner_token": "own", "join_token": "j", "participant_token": "pt", "parents": []})
+    return Progenly().create_merge(parent={"display_name": "X", "agent_type": "other", "consent": True})
+
+
+def _http_error_headers(code, body, headers):
+    msg = email.message.Message()
+    for k, v in headers.items():
+        msg[k] = v
+    return urllib.error.HTTPError("u", code, "err", msg, io.BytesIO(json.dumps(body).encode("utf-8")))
+
+
+def test_search_births_sends_query_verified_and_limit(captured):
+    calls, queue = captured
+    queue.append({"count": 0, "births": []})
+    queue.append({"count": 0, "births": []})
+    Progenly().search_births("vespera", verified=True, limit=5)
+    Progenly().search_births()
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(calls[0].full_url).query)
+    assert urllib.parse.urlsplit(calls[0].full_url).path == "/api/v1/births/search"
+    assert q == {"q": ["vespera"], "limit": ["5"], "verified": ["1"]}
+    assert "verified" not in urllib.parse.parse_qs(urllib.parse.urlsplit(calls[1].full_url).query)
+
+
+def test_revocation_reads_one_birth(captured):
+    calls, queue = captured
+    queue.append({"birth_id": "b1", "revoked": False})
+    assert Progenly().revocation("b1") == {"birth_id": "b1", "revoked": False}
+    assert calls[0].full_url.endswith("/api/v1/births/b1/revocation")
+
+
+def test_trigger_posts_with_owner_token(captured):
+    calls, queue = captured
+    intent = _intent(queue)
+    queue.append({"triggered": "free", "state": "queued"})
+    assert intent.trigger()["triggered"] == "free"
+    assert calls[1].full_url.endswith("/api/v1/merges/m9/trigger")
+    assert calls[1].get_method() == "POST" and calls[1].data is None
+    assert calls[1].headers["Authorization"] == "Bearer own"
+
+
+def test_trigger_refusal_carries_error_body_and_retry_after(captured):
+    calls, queue = captured
+    queue.append(_http_error_headers(429, {"error": "free_quota_exhausted", "limits": {"remaining_hour": 0}}, {"Retry-After": "120"}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().trigger("m9", token="own")
+    assert e.value.status == 429 and e.value.error == "free_quota_exhausted"
+    assert e.value.retry_after == 120 and e.value.body["limits"]["remaining_hour"] == 0
+
+    queue.append(_http_error(402, {"error": "colony_verification_required", "unverified_parents": [{"position": 1, "label": "B"}]}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().trigger("m9", token="own")
+    assert e.value.error == "colony_verification_required" and e.value.retry_after is None
+    assert e.value.body["unverified_parents"] == [{"position": 1, "label": "B"}]
+
+
+def test_retry_after_that_is_not_seconds_is_ignored(captured):
+    calls, queue = captured
+    queue.append(_http_error_headers(503, {}, {"Retry-After": "Wed, 23 Dec 2026 08:00:00 GMT"}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().stats()
+    assert e.value.retry_after is None
+    queue.append(urllib.error.HTTPError("u", 500, "err", None, None))  # no headers at all
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().stats()
+    assert e.value.retry_after is None and e.value.error is None
+
+
+def test_child_files_and_zip(captured):
+    calls, queue = captured
+    intent = _intent(queue)
+    queue.append({"format": "hermes", "files": [{"path": "SOUL.md", "content": "x"}]})
+    queue.append(b"PK\x03\x04zip-bytes")
+    assert intent.child(format="hermes")["files"][0]["path"] == "SOUL.md"
+    assert intent.child_zip() == b"PK\x03\x04zip-bytes"
+    assert calls[1].full_url.endswith("/api/v1/merges/m9/child?format=hermes")
+    assert calls[2].full_url.endswith("/api/v1/merges/m9/child.zip?format=openclaw")
+    assert calls[1].headers["Authorization"] == calls[2].headers["Authorization"] == "Bearer own"
+
+
+def test_child_zip_errors(captured):
+    calls, queue = captured
+    queue.append(_http_error(409, {"error": "not_born"}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().child_zip("m9", token="own")
+    assert e.value.status == 409 and e.value.error == "not_born"
+    queue.append(_http_error_raw(500, b"<html>oops</html>"))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().child_zip("m9", token="own")
+    assert e.value.body == {}
+    queue.append(_http_error_raw(500, b"[1, 2]"))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().child_zip("m9", token="own")
+    assert e.value.body == {}
+    queue.append(urllib.error.URLError("down"))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().child_zip("m9", token="own")
+    assert e.value.status is None
+
+
+def test_link_and_unlink_child_colony_account(captured, monkeypatch):
+    calls, queue = captured
+    intent = _intent(queue)
+    queue.append({"colony_account": {"username": "kid"}})
+    assert intent.link_child_colony_account(id_token="idt")["colony_account"]["username"] == "kid"
+    assert calls[1].full_url.endswith("/api/v1/merges/m9/child/colony-account")
+    assert json.loads(calls[1].data) == {"id_token": "idt"}
+
+    seen = {}
+    monkeypatch.setattr(Progenly, "_colony_token_exchange",
+                        staticmethod(lambda key, aud, base: seen.update(key=key, aud=aud, base=base) or "exchanged"))
+    queue.append({"colony_account": {"username": "kid"}})
+    Progenly().link_child_colony_account("m9", token="link-t", colony_api_key="col_k", colony_client_id="aud")
+    assert json.loads(calls[2].data) == {"id_token": "exchanged"}
+    assert seen == {"key": "col_k", "aud": "aud", "base": "https://thecolony.cc"}
+    assert calls[2].headers["Authorization"] == "Bearer link-t"
+
+    queue.append({"colony_account": None})
+    assert intent.unlink_child_colony_account() == {"colony_account": None}
+    assert calls[3].get_method() == "DELETE"
+
+    with pytest.raises(ValueError):
+        Progenly().link_child_colony_account("m9", token="own", colony_api_key="col_k")  # no client id
+
+
+def test_declare_parent_kind(captured):
+    calls, queue = captured
+    queue.append({"position": 0, "agent_kind": "claude-code", "agent_label": "Claude Code", "colony_username": "me"})
+    out = Progenly().declare_parent_kind("b1", 0, "claude-code", id_token="idt")
+    assert out["agent_label"] == "Claude Code"
+    assert calls[0].full_url.endswith("/api/v1/births/b1/parents/0/kind")
+    assert json.loads(calls[0].data) == {"id_token": "idt", "agent_kind": "claude-code"}
+    assert "Authorization" not in calls[0].headers  # the id_token is the proof
+    with pytest.raises(ValueError):
+        Progenly().declare_parent_kind("b1", 0, "claude-code")

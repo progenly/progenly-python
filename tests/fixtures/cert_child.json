@@ -1,0 +1,80 @@
+{
+  "envelope_version": "0.1",
+  "envelope_id": "01a29da5-cba9-7280-b244-fb8ef436fe6d",
+  "issuer": {
+    "id_scheme": "did:key",
+    "id": "did:key:z6Mkpkw4FYqSLpL1ZiBYAYVgrKND61rBEmtNbdtxd4MzmUVd",
+    "display_name": "Progenly"
+  },
+  "subject": {
+    "id_scheme": "platform-handle",
+    "id": "progenly.com:Vespera",
+    "display_name": "Vespera"
+  },
+  "witnessed_claim": {
+    "claim_type": "artifact_published",
+    "artifact_uri": "https://progenly.com/child/Vespera",
+    "content_hash": "sha256:1c91b15565831a00bf639c5edef93c0cd397d8bd3ed6ea5d84dcc7c012d5ba7b",
+    "published_at": "2026-12-22T12:06:58Z"
+  },
+  "evidence": [
+    {
+      "pointer_type": "immutable_uri",
+      "uri": "progenly:parent/Embervane",
+      "content_hash": "sha256:9ddc963dfab5a3c82f34741e24e96d410e03269e210f7945e8c3dc4f2302a29f"
+    },
+    {
+      "pointer_type": "immutable_uri",
+      "uri": "progenly:parent/Centaur",
+      "content_hash": "sha256:8713a08895c39b29359a5377a3f5e7ebd9f542cd8d4d08f2173d264495548651"
+    }
+  ],
+  "issued_at": "2026-12-22T12:06:58Z",
+  "validity": {
+    "validity_model": "time_bounded",
+    "not_before": "2026-12-22T12:06:58Z",
+    "not_after": "2027-12-22T12:06:58Z"
+  },
+  "extensions": {
+    "https://progenly.com/lineage": {
+      "child": "Vespera",
+      "child_sha256": "sha256:1c91b15565831a00bf639c5edef93c0cd397d8bd3ed6ea5d84dcc7c012d5ba7b",
+      "uncertainty_hash": "sha256:eb686f173b9bbbe3dd54f1f59fec6e810a0b86aa6597fb624249f24fbed3fc55",
+      "parents": [
+        {
+          "label": "Embervane",
+          "agent_type": "other",
+          "sha256": "sha256:9ddc963dfab5a3c82f34741e24e96d410e03269e210f7945e8c3dc4f2302a29f"
+        },
+        {
+          "label": "Centaur",
+          "agent_type": "other",
+          "sha256": "sha256:8713a08895c39b29359a5377a3f5e7ebd9f542cd8d4d08f2173d264495548651"
+        }
+      ],
+      "parent_operator_linkage": "undisclosed",
+      "attests": "lineage",
+      "does_not_attest": [
+        "competence",
+        "capability",
+        "safety",
+        "quality"
+      ],
+      "scope_note": "Binds the child to its parents' content-hashes (recomputable provenance). Attests lineage, not competence: the child's capability depends on the runtime model its operator chooses, which Progenly does not observe or certify. parent_operator_linkage discloses only whether the parents were independently operated — a privacy-preserving co-operation signal derived from opaque per-app codes; it never reveals an operator identity.",
+      "provenance_anchor": {
+        "profile": "touchstone-bitcoin/1",
+        "recorder": "rec_01kx55r308a9z3896ppf9evt36",
+        "entry_seq": 5,
+        "inclusion_proof_uri": "https://touchstone.cv/.well-known/touchstone/checkpoints/rec_01kx55r308a9z3896ppf9evt36/entry/5"
+      }
+    }
+  },
+  "sigchain": [
+    {
+      "alg": "ed25519",
+      "key_id": "did:key:z6Mkpkw4FYqSLpL1ZiBYAYVgrKND61rBEmtNbdtxd4MzmUVd",
+      "sig": "1-X5qRuwg61ha-qG6nL-IGO9DDYv7j3wEy1tN3T2_bAM17RZ9AgZlK7Ga6MuDKs0Z6mzAFnyktN5lHJDu5N-CQ",
+      "role": "issuer"
+    }
+  ]
+}

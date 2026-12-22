@@ -192,13 +192,29 @@ def _continuity_entry_hash(event: dict) -> str:
     return "sha256:" + hashlib.sha256(canonical).hexdigest()
 
 
+def fact_hash(value: object) -> str:
+    """``sha256:`` + sha256(JCS(value)): the hash Progenly commits to for a published
+    fact (a continuity event's ``ref`` -> its ``ref_hash``) and for a whole
+    certificate (``parent_of.certificate_jcs_sha256``)."""
+    return "sha256:" + hashlib.sha256(canonicalize(value)).hexdigest()
+
+
+def certificate_hash(envelope: object) -> str:
+    """The JCS hash of a certificate envelope, to compare with a ``parent_of``
+    event's ``certificate_jcs_sha256`` (step 2 of checking a same-agent link)."""
+    return fact_hash(envelope)
+
+
 def verify_continuity(data: object) -> VerifyResult:
     """Verify a continuity-of-subject chain offline (from :meth:`Progenly.continuity`).
 
     Re-derives the hash-linked chain without trusting the server's verdict:
     contiguous ``seq``, each ``prev_hash`` links the prior ``entry_hash`` (first =
-    genesis), each ``entry_hash`` recomputes, and the signed ``head`` matches the
-    last entry and verifies (ed25519) against its ``issuer`` did:key.
+    genesis), each ``entry_hash`` recomputes, every published ``ref`` (the fact an
+    event commits to, e.g. ``parent_of``, ``colony_account_linked``,
+    ``parent_kind_declared``) hashes to its ``ref_hash``, and the signed ``head``
+    matches the last entry and verifies (ed25519) against its ``issuer`` did:key.
+    An event without a ``ref`` commits to a private fact; only its hash is checked.
 
     ``ok`` = chain integrity + head signature; ``issuer_bound`` = the head signature
     verified against a resolvable did:key issuer.
@@ -213,6 +229,7 @@ def verify_continuity(data: object) -> VerifyResult:
         return VerifyResult(False, False, ["events must be a list"], [])
 
     expected_prev = CONTINUITY_GENESIS
+    published = 0
     for i, e in enumerate(events):
         if not isinstance(e, dict):
             reasons.append(f"events[{i}] is not an object")
@@ -231,6 +248,11 @@ def verify_continuity(data: object) -> VerifyResult:
         if recomputed != e.get("entry_hash"):
             reasons.append(f"events[{i}]: entry_hash mismatch")
             break
+        if e.get("ref") is not None:
+            if fact_hash(e["ref"]) != e["ref_hash"]:
+                reasons.append(f"events[{i}] ({e.get('type')}): ref does not hash to ref_hash")
+                break
+            published += 1
         expected_prev = e["entry_hash"]
 
     issuer_bound = False
@@ -257,4 +279,6 @@ def verify_continuity(data: object) -> VerifyResult:
 
     if not reasons and not events:
         notes.append("empty chain (no events yet); signed head over genesis")
+    if not reasons and published:
+        notes.append(f"{published} published fact(s) hash to their ref_hash")
     return VerifyResult(not reasons, issuer_bound, reasons, notes)
