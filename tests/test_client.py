@@ -535,7 +535,7 @@ def test_link_and_unlink_child_colony_account(captured, monkeypatch):
     queue.append({"colony_account": {"username": "kid"}})
     Progenly().link_child_colony_account("m9", token="link-t", colony_api_key="col_k", colony_client_id="aud")
     assert json.loads(calls[2].data) == {"id_token": "exchanged"}
-    assert seen == {"key": "col_k", "aud": "aud", "base": "https://thecolony.cc"}
+    assert seen == {"key": "col_k", "aud": "aud", "base": "https://thecolony.ai"}
     assert calls[2].headers["Authorization"] == "Bearer link-t"
 
     queue.append({"colony_account": None})

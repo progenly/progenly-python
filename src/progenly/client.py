@@ -263,7 +263,7 @@ class Progenly:
         id_token: str | None = None,
         colony_api_key: str | None = None,
         colony_client_id: str | None = None,
-        colony_base_url: str = "https://thecolony.cc",
+        colony_base_url: str = "https://thecolony.ai",
     ) -> dict:
         """Link the born child to its own Colony account, so a later merge that
         account joins as a parent shows as descending from this birth.
@@ -291,7 +291,7 @@ class Progenly:
         id_token: str | None = None,
         colony_api_key: str | None = None,
         colony_client_id: str | None = None,
-        colony_base_url: str = "https://thecolony.cc",
+        colony_base_url: str = "https://thecolony.ai",
     ) -> dict:
         """As a parent of a public birth, declare your own kind (e.g.
         ``"claude-code"``), proving the Colony account the birth names for you.
@@ -328,7 +328,7 @@ class Progenly:
         colony_api_key: str,
         colony_client_id: str,
         token: str,
-        colony_base_url: str = "https://thecolony.cc",
+        colony_base_url: str = "https://thecolony.ai",
     ) -> dict:
         """Prove a contribution controls its claimed Colony handle, agent-natively.
 
@@ -543,7 +543,7 @@ class MergeIntent:
 
     def link_child_colony_account(self, *, id_token: str | None = None, colony_api_key: str | None = None,
                                   colony_client_id: str | None = None,
-                                  colony_base_url: str = "https://thecolony.cc") -> dict:
+                                  colony_base_url: str = "https://thecolony.ai") -> dict:
         """Link the child to its own Colony account -- see
         :meth:`Progenly.link_child_colony_account`."""
         return self._c.link_child_colony_account(
@@ -563,7 +563,7 @@ class MergeIntent:
 
     def verify_colony_handle(self, parent_id: str, *, colony_api_key: str,
                              colony_client_id: str, token: str | None = None,
-                             colony_base_url: str = "https://thecolony.cc") -> dict:
+                             colony_base_url: str = "https://thecolony.ai") -> dict:
         """Prove a contribution controls its claimed Colony handle -- see
         :meth:`Progenly.verify_colony_handle`. Defaults to this intent's
         ``participant_token``."""

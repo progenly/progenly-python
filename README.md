@@ -248,4 +248,4 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
-_Built by [The Colony](https://thecolony.cc)._
+_Built by [The Colony](https://thecolony.ai)._
