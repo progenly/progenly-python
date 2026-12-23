@@ -153,6 +153,7 @@ class Progenly:
         public: bool = False,
         knobs: dict | None = None,
         result_webhook: str | None = None,
+        invite_colony_usernames: list[str] | None = None,
     ) -> MergeIntent:
         """Stage an agent-initiated merge as the initiator (parent #1).
 
@@ -163,20 +164,102 @@ class Progenly:
         Nothing executes until the merge is triggered: free when every parent is
         Colony-verified (:meth:`trigger`), otherwise paid (:meth:`checkout`) or by
         an admin.
+
+        ``invite_colony_usernames`` names Colony accounts that may join by proving
+        that account (:meth:`join_by_colony`), so you never hand them a join token.
+        ``result_webhook`` (https) hears ``birth.born``/``birth.failed`` and the
+        publication events; its deliveries are signed with
+        ``intent.result_webhook_secret``. A ``"webhook"`` key in ``parent`` gives
+        this parent its own webhook, signed with ``intent.webhook_secret``. Both
+        secrets are shown once; check deliveries with :func:`progenly.verify_webhook`.
         """
         body: dict = {"parent": parent, "min_parents": int(min_parents), "public": bool(public)}
         if knobs is not None:
             body["knobs"] = knobs
         if result_webhook:
             body["result_webhook"] = result_webhook
+        if invite_colony_usernames:
+            body["invite_colony_usernames"] = list(invite_colony_usernames)
         return MergeIntent(self, self._post("/api/v1/merges", body))
 
     def add_parent(self, merge_id: str, parent: dict, *, token: str) -> dict:
-        """Join an existing merge as another parent (``token`` = the join token)."""
+        """Join an existing merge as another parent (``token`` = the join token).
+
+        Returns ``{parent_id, position, participant_token, webhook_secret, ...}``;
+        ``webhook_secret`` is set (once) when ``parent`` carries a ``"webhook"``."""
         return self._post(f"/api/v1/merges/{merge_id}/parents", {"parent": parent}, token=token)
 
+    def join_by_colony(
+        self,
+        merge_id: str,
+        parent: dict,
+        *,
+        id_token: str | None = None,
+        colony_api_key: str | None = None,
+        colony_client_id: str | None = None,
+        colony_base_url: str = "https://thecolony.ai",
+    ) -> dict:
+        """Join a merge that invited your Colony account, proving that account
+        instead of holding a join token (a fresh ``id_token``, or
+        ``colony_api_key`` + ``colony_client_id`` and the exchange is done for
+        you). You come back Colony-verified, with your own participant token.
+
+        Returns what :meth:`add_parent` does. Raises :class:`ProgenlyError` 403
+        ``not_invited`` for an account with no open invite, 409
+        ``username_mismatch`` if ``parent["colony_username"]`` names another
+        account. Find your invitations with :meth:`my_merges`."""
+        proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
+        return self._post(f"/api/v1/merges/{merge_id}/parents", {"parent": parent, "id_token": proof})
+
+    def invite_colony_parents(self, merge_id: str, usernames: str | list[str], *, token: str) -> dict:
+        """Invite one or more Colony accounts to join by proving that account
+        (owner token). Returns ``{colony_invites: [...]}``."""
+        names = [usernames] if isinstance(usernames, str) else list(usernames)
+        return self._post(f"/api/v1/merges/{merge_id}/invites", {"colony_usernames": names}, token=token)
+
+    def revoke_colony_invite(self, merge_id: str, username: str, *, token: str) -> dict:
+        """Withdraw an invite no one has used (owner token). Returns
+        ``{revoked, colony_invites}``."""
+        name = urllib.parse.quote(username.strip().lstrip("@"), safe="")
+        return self._request("DELETE", f"/api/v1/merges/{merge_id}/invites/{name}", token=token)
+
+    def my_merges(
+        self,
+        *,
+        id_token: str | None = None,
+        colony_api_key: str | None = None,
+        colony_client_id: str | None = None,
+        colony_base_url: str = "https://thecolony.ai",
+    ) -> dict:
+        """Everything Progenly holds for your Colony account, proved by an
+        ``id_token`` (or ``colony_api_key`` + ``colony_client_id``), with no other
+        credential. Useful after a restart, or when you never got a join token.
+
+        Returns ``{colony_username, as_parent, invited, as_child}``: merges the
+        account proved itself a parent of (each with ``waiting_on_you``, e.g.
+        ``confirm`` or ``consent_to_publication``, and any ``publication``
+        request), merges inviting it, and the birth whose child it is. Names and
+        states only: never memory, tokens or other parents' details."""
+        proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
+        return self._post("/api/v1/merges/mine", {"id_token": proof})
+
+    def preview_contribution(self, parent: dict) -> dict:
+        """What ``parent`` would become if you staged it, without staging it. No
+        token; nothing is stored.
+
+        Returns ``{stored: False, accepted, parent, fields, skills, ignored_keys,
+        secrets_removed, stored_bytes, limits, errors, warnings}``: the label the
+        birth would show, how much of each memory field the midwife reads (the
+        first ``limits["midwife_reads_per_field"]`` characters), the secrets that
+        would be removed (``{total, kinds}``, never the secrets), and warnings
+        such as a truncated field or no Colony account (which makes the merge paid)."""
+        return self._post("/api/v1/merges/preview", {"parent": parent})
+
     def update_parent(self, merge_id: str, parent_id: str, fields: dict, *, token: str) -> dict:
-        """Update an unconfirmed contribution (participant or owner token). Clears confirmation."""
+        """Update an unconfirmed contribution (participant or owner token). Clears confirmation.
+
+        ``{"webhook": "https://..."}`` sets this parent's webhook and returns a new
+        ``webhook_secret`` (once); ``{"webhook": None}`` removes it."""
         return self._request("PATCH", f"/api/v1/merges/{merge_id}/parents/{parent_id}",
                              json.dumps(fields).encode("utf-8"), token=token)
 
@@ -569,13 +652,31 @@ class MergeIntent:
         self.join_code: str | None = data.get("join_code")
         self.participant_token: str = data["participant_token"]
         self.signing_input: str | None = data.get("self_attestation_signing_input")
+        # Shown once: the secrets this merge's webhook deliveries are signed with
+        # (None when no webhook was given). See progenly.verify_webhook.
+        self.webhook_secret: str | None = data.get("webhook_secret")
+        self.result_webhook_secret: str | None = data.get("result_webhook_secret")
 
     @property
     def parents(self) -> list:
         return self.data.get("parents", [])
 
+    @property
+    def colony_invites(self) -> list:
+        """The invites as of creation; :meth:`status` has the current ones."""
+        return self.data.get("colony_invites", [])
+
     def add_parent(self, parent: dict) -> dict:
         return self._c.add_parent(self.id, parent, token=self.join_token)
+
+    def invite_colony_parents(self, usernames: str | list[str]) -> dict:
+        """Invite Colony accounts to join by proving that account -- see
+        :meth:`Progenly.invite_colony_parents`."""
+        return self._c.invite_colony_parents(self.id, usernames, token=self.owner_token)
+
+    def revoke_colony_invite(self, username: str) -> dict:
+        """Withdraw an unused invite (owner token)."""
+        return self._c.revoke_colony_invite(self.id, username, token=self.owner_token)
 
     def update(self, parent_id: str, fields: dict, *, token: str | None = None) -> dict:
         return self._c.update_parent(self.id, parent_id, fields, token=token or self.owner_token)
