@@ -497,7 +497,7 @@ def test_child_files_and_zip(captured):
     assert intent.child(format="hermes")["files"][0]["path"] == "SOUL.md"
     assert intent.child_zip() == b"PK\x03\x04zip-bytes"
     assert calls[1].full_url.endswith("/api/v1/merges/m9/child?format=hermes")
-    assert calls[2].full_url.endswith("/api/v1/merges/m9/child.zip?format=openclaw")
+    assert calls[2].full_url.endswith("/api/v1/merges/m9/child.zip")  # no format: the server's default
     assert calls[1].headers["Authorization"] == calls[2].headers["Authorization"] == "Bearer own"
 
 
@@ -556,3 +556,68 @@ def test_declare_parent_kind(captured):
     assert "Authorization" not in calls[0].headers  # the id_token is the proof
     with pytest.raises(ValueError):
         Progenly().declare_parent_kind("b1", 0, "claude-code")
+
+
+def test_child_format_is_left_to_the_server_unless_named(captured):
+    calls, queue = captured
+    queue.append({"format": "hermes", "files": []})
+    queue.append(b"PK")
+    Progenly().child("m9", token="own")
+    Progenly().child_zip("m9", token="own", format="claude-code")
+    assert calls[0].full_url.endswith("/api/v1/merges/m9/child")
+    assert calls[1].full_url.endswith("/api/v1/merges/m9/child.zip?format=claude-code")
+
+
+def test_certificate_history(captured):
+    calls, queue = captured
+    queue.append({"envelope_id": "env-new"})
+    queue.append({"envelope_id": "env-old"})
+    queue.append({"birth_id": "b1", "certificates": [{"status": "current"}, {"status": "superseded"}]})
+    assert Progenly().certificate("b1")["envelope_id"] == "env-new"
+    assert Progenly().certificate("b1", envelope_id="env-old")["envelope_id"] == "env-old"
+    assert [c["status"] for c in Progenly().certificates("b1")["certificates"]] == ["current", "superseded"]
+    assert calls[0].full_url.endswith("/api/v1/births/b1/certificate")
+    assert calls[1].full_url.endswith("/api/v1/births/b1/certificate?envelope_id=env-old")
+    assert calls[2].full_url.endswith("/api/v1/births/b1/certificates")
+
+
+def test_publication_owner_side(captured):
+    calls, queue = captured
+    intent = _intent(queue)
+    status = {"public": False, "request": {"waiting_for": [0, 1]}, "refusal": None}
+    queue.extend([status, status, {"public": False, "request": None, "refusal": None}])
+    assert intent.request_publication()["request"]["waiting_for"] == [0, 1]
+    assert intent.publication_status()["public"] is False
+    assert intent.make_birth_private()["request"] is None
+    assert [c.get_method() for c in calls[1:]] == ["POST", "GET", "DELETE"]
+    assert all(c.full_url.endswith("/api/v1/merges/m9/publication") for c in calls[1:])
+    assert all(c.headers["Authorization"] == "Bearer own" for c in calls[1:])
+
+    queue.append(_http_error(409, {"error": "parents_not_verified", "unverified_parents": [{"position": 1}]}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().request_publication("m9", token="own")
+    assert e.value.status == 409 and e.value.error == "parents_not_verified"
+    assert e.value.body["unverified_parents"] == [{"position": 1}]
+
+
+def test_publication_parent_side(captured, monkeypatch):
+    calls, queue = captured
+    queue.append({"consented": [0], "public": False, "waiting_for": 1})
+    assert Progenly().consent_to_publication("m9", id_token="idt")["waiting_for"] == 1
+    assert calls[0].full_url.endswith("/api/v1/merges/m9/publication/consent")
+    assert json.loads(calls[0].data) == {"id_token": "idt"}
+    assert "Authorization" not in calls[0].headers  # the id_token is the proof
+
+    monkeypatch.setattr(Progenly, "_colony_token_exchange", staticmethod(lambda key, aud, base: "exchanged"))
+    queue.append({"withdrawn": [0], "waiting_for": 2})
+    assert Progenly().withdraw_publication_consent("m9", colony_api_key="col_k", colony_client_id="aud")["withdrawn"] == [0]
+    assert calls[1].full_url.endswith("/api/v1/merges/m9/publication/withdraw")
+    assert json.loads(calls[1].data) == {"id_token": "exchanged"}
+
+    queue.append(_http_error(403, {"error": "not_a_parent"}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().consent_to_publication("m9", id_token="someone-else")
+    assert e.value.status == 403 and e.value.error == "not_a_parent"
+    with pytest.raises(ValueError):
+        Progenly().consent_to_publication("m9")  # no proof at all
+

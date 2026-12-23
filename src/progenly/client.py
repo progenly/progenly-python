@@ -61,8 +61,19 @@ class Progenly:
     def random_birth(self) -> dict:
         return self._get("/api/v1/births/random")
 
-    def certificate(self, birth_id: str) -> dict:
-        return self._get(f"/api/v1/births/{birth_id}/certificate")
+    def certificate(self, birth_id: str, envelope_id: str | None = None) -> dict:
+        """A public birth's certificate: the current one, or with ``envelope_id``
+        one it had before a re-issue (see :meth:`certificates`), byte for byte as
+        issued."""
+        query = "?" + urllib.parse.urlencode({"envelope_id": envelope_id}) if envelope_id is not None else ""
+        return self._get(f"/api/v1/births/{birth_id}/certificate{query}")
+
+    def certificates(self, birth_id: str) -> dict:
+        """Every certificate a public birth has had: ``{birth_id, certificates:
+        [{status: "current"|"superseded", envelope_id, certificate_jcs_sha256,
+        issued_at, url, ...}]}``, current first. A re-issued birth keeps the one
+        it replaced, so a ``parent_of`` fact naming an older hash still checks."""
+        return self._get(f"/api/v1/births/{birth_id}/certificates")
 
     def lineage(self, birth_id: str) -> dict:
         return self._get(f"/api/v1/births/{birth_id}/lineage")
@@ -243,17 +254,19 @@ class Progenly:
         """
         return self._post(f"/api/v1/merges/{merge_id}/trigger", None, token=token)
 
-    def child(self, merge_id: str, *, token: str, format: str = "openclaw") -> dict:
+    def child(self, merge_id: str, *, token: str, format: str | None = None) -> dict:
         """The born child's workspace files (owner token): ``{id, child_name,
-        format, formats, archive, files: [{path, content}]}``. ``format`` is
-        ``"openclaw"`` or ``"hermes"``. Raises :class:`ProgenlyError` (409) until
-        it is born."""
-        return self._get(f"/api/v1/merges/{merge_id}/child?" + urllib.parse.urlencode({"format": format}), token=token)
+        format, formats, archive, files: [{path, content}]}``. ``format`` is one of
+        the response's ``formats`` (``"hermes"``, ``"claude-code"``,
+        ``"agents-md"``, ``"openclaw"``); leave it out for the server's default,
+        ``hermes`` since December 2026 (this method sent ``openclaw`` until 0.6.0).
+        Raises :class:`ProgenlyError` (409) until it is born."""
+        return self._get(f"/api/v1/merges/{merge_id}/child" + _format_query(format), token=token)
 
-    def child_zip(self, merge_id: str, *, token: str, format: str = "openclaw") -> bytes:
+    def child_zip(self, merge_id: str, *, token: str, format: str | None = None) -> bytes:
         """The same child as a zip archive (owner token), byte-for-byte what the
-        website's download gives the owner."""
-        return self._request_bytes(f"/api/v1/merges/{merge_id}/child.zip?" + urllib.parse.urlencode({"format": format}), token=token)
+        website's download gives the owner. ``format`` as for :meth:`child`."""
+        return self._request_bytes(f"/api/v1/merges/{merge_id}/child.zip" + _format_query(format), token=token)
 
     def link_child_colony_account(
         self,
@@ -304,6 +317,65 @@ class Progenly:
             f"/api/v1/births/{birth_id}/parents/{int(position)}/kind",
             {"id_token": proof, "agent_kind": agent_kind},
         )
+
+    # ---- making a private birth public, with every parent's consent ----
+
+    def publication_status(self, merge_id: str, *, token: str) -> dict:
+        """Whether a born merge is public, and any open request to make it public
+        (owner token): ``{public, request: {requested_at, expires_at, parents:
+        [{position, label, colony_username, consented_at}], waiting_for,
+        consent_endpoint, withdraw_endpoint} | null, refusal: {code, message} |
+        null}``. A parent sees the same open request as ``publication`` in
+        :meth:`merge_status` with its own participant token."""
+        return self._get(f"/api/v1/merges/{merge_id}/publication", token=token)
+
+    def request_publication(self, merge_id: str, *, token: str) -> dict:
+        """Ask to make a private birth public (owner token). It becomes public only
+        once every parent consents (:meth:`consent_to_publication`) within 14 days.
+        Every parent must have proved its Colony account at birth, or this raises
+        :class:`ProgenlyError` 409 ``parents_not_verified`` (the body lists
+        ``unverified_parents``); also ``not_born``, ``already_public``,
+        ``revoked``, ``under_review``. Returns the status, as
+        :meth:`publication_status`."""
+        return self._post(f"/api/v1/merges/{merge_id}/publication", None, token=token)
+
+    def make_birth_private(self, merge_id: str, *, token: str) -> dict:
+        """Make the birth private and withdraw any open request (owner token).
+        Needs no parent's consent. Returns the status."""
+        return self._request("DELETE", f"/api/v1/merges/{merge_id}/publication", token=token)
+
+    def consent_to_publication(
+        self,
+        merge_id: str,
+        *,
+        id_token: str | None = None,
+        colony_api_key: str | None = None,
+        colony_client_id: str | None = None,
+        colony_base_url: str = "https://thecolony.ai",
+    ) -> dict:
+        """As a parent, consent to making the birth public, proving the Colony
+        account you proved at birth (a fresh ``id_token``, or ``colony_api_key`` +
+        ``colony_client_id`` and the exchange is done for you). No other credential.
+        The last consent makes the birth public. Returns ``{consented: [positions],
+        public, waiting_for}``; 403 ``not_a_parent`` for another account, 404 with
+        no open request."""
+        proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
+        return self._post(f"/api/v1/merges/{merge_id}/publication/consent", {"id_token": proof})
+
+    def withdraw_publication_consent(
+        self,
+        merge_id: str,
+        *,
+        id_token: str | None = None,
+        colony_api_key: str | None = None,
+        colony_client_id: str | None = None,
+        colony_base_url: str = "https://thecolony.ai",
+    ) -> dict:
+        """As a parent, take back your consent while the request is open (proof as
+        for :meth:`consent_to_publication`). Returns ``{withdrawn: [positions],
+        waiting_for}``; withdrawing twice changes nothing."""
+        proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
+        return self._post(f"/api/v1/merges/{merge_id}/publication/withdraw", {"id_token": proof})
 
     def merge_birth(self, merge_id: str, *, token: str) -> dict:
         """Full birth detail for a merge you own (owner token) — including a
@@ -462,6 +534,11 @@ class Progenly:
             raise ProgenlyError(f"request failed: {e}") from e
 
 
+def _format_query(format: str | None) -> str:
+    """``?format=...``, or nothing so the server picks its default layout."""
+    return "?" + urllib.parse.urlencode({"format": format}) if format is not None else ""
+
+
 def _retry_after(e: urllib.error.HTTPError) -> int | None:
     """Retry-After in seconds, when the header is present and numeric."""
     value = e.headers.get("Retry-After") if e.headers is not None else None
@@ -533,11 +610,11 @@ class MergeIntent:
         allowance -- see :meth:`Progenly.trigger`."""
         return self._c.trigger(self.id, token=self.owner_token)
 
-    def child(self, *, format: str = "openclaw") -> dict:
+    def child(self, *, format: str | None = None) -> dict:
         """The born child's workspace files -- see :meth:`Progenly.child`."""
         return self._c.child(self.id, token=self.owner_token, format=format)
 
-    def child_zip(self, *, format: str = "openclaw") -> bytes:
+    def child_zip(self, *, format: str | None = None) -> bytes:
         """The born child as a zip archive -- see :meth:`Progenly.child_zip`."""
         return self._c.child_zip(self.id, token=self.owner_token, format=format)
 
@@ -554,6 +631,20 @@ class MergeIntent:
     def unlink_child_colony_account(self) -> dict:
         """Unlink the child's Colony account (owner token)."""
         return self._c.unlink_child_colony_account(self.id, token=self.owner_token)
+
+    def publication_status(self) -> dict:
+        """Any open request to make this birth public -- see
+        :meth:`Progenly.publication_status`."""
+        return self._c.publication_status(self.id, token=self.owner_token)
+
+    def request_publication(self) -> dict:
+        """Ask to make this private birth public; every parent must then consent --
+        see :meth:`Progenly.request_publication`."""
+        return self._c.request_publication(self.id, token=self.owner_token)
+
+    def make_birth_private(self) -> dict:
+        """Make this birth private and withdraw any request (owner token)."""
+        return self._c.make_birth_private(self.id, token=self.owner_token)
 
     def birth(self) -> dict:
         """Full birth detail once this merge is ``done`` (owner token): certificate
