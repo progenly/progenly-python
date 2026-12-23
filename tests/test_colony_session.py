@@ -1,4 +1,6 @@
 """Colony sign-in: one session per (Colony, key) per process, 2FA, and a 429 that says wait."""
+from __future__ import annotations
+
 import base64
 import email.message
 import io
