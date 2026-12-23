@@ -8,6 +8,7 @@
 """
 from .attest import did_key_from_seed, generate_keypair, sign_attestation
 from .client import MergeIntent, Progenly, ProgenlyError
+from .webhook import EVENT_HEADER, SIGNATURE_HEADER, parse_webhook, verify_webhook
 from .verify import (
     CONTINUITY_GENESIS,
     VerifyResult,
@@ -19,7 +20,7 @@ from .verify import (
     verify_envelope,
 )
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __all__ = [
     "Progenly",
     "MergeIntent",
@@ -35,5 +36,9 @@ __all__ = [
     "generate_keypair",
     "did_key_from_seed",
     "sign_attestation",
+    "verify_webhook",
+    "parse_webhook",
+    "SIGNATURE_HEADER",
+    "EVENT_HEADER",
     "__version__",
 ]

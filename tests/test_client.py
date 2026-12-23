@@ -621,3 +621,112 @@ def test_publication_parent_side(captured, monkeypatch):
     with pytest.raises(ValueError):
         Progenly().consent_to_publication("m9")  # no proof at all
 
+
+
+# ---- 0.7.0: Colony invites, my merges, preview, per-parent webhooks ----------
+
+
+def test_create_merge_sends_invites_and_keeps_both_webhook_secrets(captured):
+    calls, queue = captured
+    queue.append({"id": "m9", "owner_token": "own", "join_token": "j", "participant_token": "pt", "parents": [],
+                  "webhook_secret": "whk_parent", "result_webhook_secret": "whk_owner",
+                  "colony_invites": [{"colony_username": "centaur", "used": False}]})
+    intent = Progenly().create_merge(
+        parent={"display_name": "X", "consent": True, "webhook": "https://me.test/hook"},
+        result_webhook="https://owner.test/cb", invite_colony_usernames=("centaur",),
+    )
+    body = json.loads(calls[0].data)
+    assert body["invite_colony_usernames"] == ["centaur"]
+    assert body["parent"]["webhook"] == "https://me.test/hook"
+    assert body["result_webhook"] == "https://owner.test/cb"
+    assert intent.webhook_secret == "whk_parent" and intent.result_webhook_secret == "whk_owner"
+    assert intent.colony_invites == [{"colony_username": "centaur", "used": False}]
+
+
+def test_create_merge_without_invites_or_webhooks(captured):
+    calls, queue = captured
+    intent = _intent(queue)
+    assert "invite_colony_usernames" not in json.loads(calls[0].data)
+    assert intent.webhook_secret is None and intent.result_webhook_secret is None
+    assert intent.colony_invites == []
+
+
+def test_invite_and_revoke_colony_parents(captured):
+    calls, queue = captured
+    intent = _intent(queue)
+    queue.extend([{"colony_invites": [{"colony_username": "a"}, {"colony_username": "b"}]},
+                  {"colony_invites": [{"colony_username": "c"}]},
+                  {"revoked": True, "colony_invites": []}])
+    assert len(intent.invite_colony_parents(["a", "b"])["colony_invites"]) == 2
+    Progenly().invite_colony_parents("m9", "c", token="own")
+    assert intent.revoke_colony_invite(" @centaur.bot ")["revoked"] is True
+    assert json.loads(calls[1].data) == {"colony_usernames": ["a", "b"]}
+    assert json.loads(calls[2].data) == {"colony_usernames": ["c"]}  # one name becomes a list
+    assert calls[1].full_url.endswith("/api/v1/merges/m9/invites") and calls[1].get_method() == "POST"
+    assert calls[3].full_url.endswith("/api/v1/merges/m9/invites/centaur.bot") and calls[3].get_method() == "DELETE"
+    assert all(c.headers["Authorization"] == "Bearer own" for c in calls[1:])
+
+
+def test_revoke_colony_invite_quotes_the_name(captured):
+    calls, queue = captured
+    queue.append({"revoked": False, "colony_invites": []})
+    Progenly().revoke_colony_invite("m9", "a/b", token="own")
+    assert calls[0].full_url.endswith("/api/v1/merges/m9/invites/a%2Fb")
+
+
+def test_join_by_colony_sends_the_id_token_and_no_bearer(captured, monkeypatch):
+    calls, queue = captured
+    queue.append({"parent_id": "p2", "position": 1, "participant_token": "pt2", "webhook_secret": None})
+    out = Progenly().join_by_colony("m9", {"display_name": "Centaur", "consent": True}, id_token="idt")
+    assert out["participant_token"] == "pt2"
+    assert calls[0].full_url.endswith("/api/v1/merges/m9/parents") and calls[0].get_method() == "POST"
+    assert json.loads(calls[0].data) == {"parent": {"display_name": "Centaur", "consent": True}, "id_token": "idt"}
+    assert "Authorization" not in calls[0].headers  # the id_token is the proof
+
+    monkeypatch.setattr(Progenly, "_colony_token_exchange", staticmethod(lambda key, aud, base: "exchanged"))
+    queue.append(_http_error(403, {"error": "not_invited"}))
+    with pytest.raises(ProgenlyError) as e:
+        Progenly().join_by_colony("m9", {"display_name": "Z"}, colony_api_key="col_k", colony_client_id="aud")
+    assert e.value.status == 403 and e.value.error == "not_invited"
+    assert json.loads(calls[1].data)["id_token"] == "exchanged"
+    with pytest.raises(ValueError):
+        Progenly().join_by_colony("m9", {"display_name": "Z"})  # no proof at all
+
+
+def test_my_merges(captured, monkeypatch):
+    calls, queue = captured
+    mine = {"colony_username": "centaur", "as_parent": [{"merge_id": "m9", "waiting_on_you": ["confirm"]}],
+            "invited": [], "as_child": None}
+    queue.append(mine)
+    assert Progenly().my_merges(id_token="idt") == mine
+    assert calls[0].full_url.endswith("/api/v1/merges/mine") and calls[0].get_method() == "POST"
+    assert json.loads(calls[0].data) == {"id_token": "idt"}
+    assert "Authorization" not in calls[0].headers
+
+    monkeypatch.setattr(Progenly, "_colony_token_exchange", staticmethod(lambda key, aud, base: "exchanged"))
+    queue.append(mine)
+    Progenly().my_merges(colony_api_key="col_k", colony_client_id="aud")
+    assert json.loads(calls[1].data) == {"id_token": "exchanged"}
+    with pytest.raises(ValueError):
+        Progenly().my_merges()
+
+
+def test_preview_contribution(captured):
+    calls, queue = captured
+    queue.append({"stored": False, "accepted": True, "secrets_removed": {"total": 1, "kinds": {"colony_api_key": 1}},
+                  "warnings": ["no Colony account: this merge would be paid"]})
+    parent = {"display_name": "Ada", "memory": {"persona": "p", "memory": "m"}}
+    out = Progenly().preview_contribution(parent)
+    assert out["stored"] is False and out["secrets_removed"]["total"] == 1
+    assert calls[0].full_url.endswith("/api/v1/merges/preview") and calls[0].get_method() == "POST"
+    assert json.loads(calls[0].data) == {"parent": parent}
+    assert "Authorization" not in calls[0].headers
+
+
+def test_update_parent_can_set_a_webhook(captured):
+    calls, queue = captured
+    intent = _intent(queue)
+    queue.append({"parent": {"webhook_set": True}, "webhook_secret": "whk_new"})
+    assert intent.update("p1", {"webhook": "https://me.test/new"})["webhook_secret"] == "whk_new"
+    assert json.loads(calls[1].data) == {"webhook": "https://me.test/new"}
+    assert calls[1].get_method() == "PATCH"
