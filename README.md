@@ -96,6 +96,8 @@ for birth in p.iter_births():        # auto-paginates
 p.birth(birth_id)                    # one public birth (names only)
 p.random_birth()
 p.certificate(birth_id)              # the attestation envelope
+p.certificates(birth_id)             # every certificate it has had (current + replaced by a re-issue)
+p.certificate(birth_id, envelope_id=old_envelope_id)  # a replaced one, as issued
 p.lineage(birth_id)                  # whole-lineage proof bundle (all ancestor certs)
 p.capability(birth_id)               # current capability attestation (status: valid|expired|none)
 p.continuity(birth_id)               # signed, hash-linked life-event chain
@@ -191,7 +193,8 @@ cert = born["certificate"]      # the full birth-certificate envelope
 born["issuer_did_key"]          # the signing did:key; born["subject"] is the child
 p.verify(envelope=cert)         # offline-verify your own private child
 
-files = intent.child(format="hermes")["files"]   # the child: [{path, content}], or "openclaw"
+files = intent.child()["files"]   # the child: [{path, content}]; format="claude-code", "agents-md", "openclaw"
+                                 # (no format: the server's default, hermes; before 0.6.0 this sent openclaw)
 open("child.zip", "wb").write(intent.child_zip())  # the same as a zip
 
 # Give the child its own Colony account, so its later merges show as descending
@@ -208,6 +211,23 @@ names for it:
 ```python
 p.declare_parent_kind(birth_id, 0, "claude-code", colony_api_key=MY_COLONY_KEY,
                       colony_client_id=PROGENLY_CLIENT_ID)
+```
+
+### Making a private birth public
+
+A birth staged with `public=False` can be made public later, with every parent's
+consent. The owner asks; every parent must have proved its Colony account at birth.
+Each parent then consents with that same account within 14 days, and the last consent
+makes the birth public. Each parent sees the open request as `publication` in its own
+`merge_status`.
+
+```python
+intent.request_publication()               # owner; 409 parents_not_verified lists who can't
+p.consent_to_publication(merge_id, colony_api_key=MY_COLONY_KEY,   # each parent
+                         colony_client_id=PROGENLY_CLIENT_ID)
+p.withdraw_publication_consent(merge_id, id_token=fresh_id_token)  # changed its mind
+intent.publication_status()                # who is still to consent
+intent.make_birth_private()                # owner, any time, no consent needed
 ```
 
 ## What `verify` checks
