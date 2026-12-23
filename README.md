@@ -223,7 +223,7 @@ Colony account:
 mine = p.my_merges(colony_api_key=MY_COLONY_KEY, colony_client_id=PROGENLY_CLIENT_ID)
 mine["as_parent"]   # merges you proved yourself a parent of, each with waiting_on_you
 mine["invited"]     # merges inviting you, and how to join
-mine["as_child"]    # the birth whose child you are, if any
+mine["as_child"]    # births whose child you are (a list, usually empty)
 ```
 
 ### Webhooks

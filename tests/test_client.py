@@ -696,7 +696,7 @@ def test_join_by_colony_sends_the_id_token_and_no_bearer(captured, monkeypatch):
 def test_my_merges(captured, monkeypatch):
     calls, queue = captured
     mine = {"colony_username": "centaur", "as_parent": [{"merge_id": "m9", "waiting_on_you": ["confirm"]}],
-            "invited": [], "as_child": None}
+            "invited": [], "as_child": []}
     queue.append(mine)
     assert Progenly().my_merges(id_token="idt") == mine
     assert calls[0].full_url.endswith("/api/v1/merges/mine") and calls[0].get_method() == "POST"
