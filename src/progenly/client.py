@@ -92,8 +92,8 @@ class Progenly:
         of its life events (born → re-attested → revoked …) with a signed head.
 
         Returns the chain plus the server's integrity verdict. Verify it yourself
-        offline with :func:`progenly.verify_continuity` — don't trust the server's
-        ``continuity.ok``.
+        offline with :func:`progenly.verify_continuity` rather than trusting the
+        server's ``continuity.ok``.
         """
         return self._get(f"/api/v1/births/{birth_id}/continuity")
 
@@ -123,7 +123,7 @@ class Progenly:
     def verify(self, envelope: dict | None = None, birth_id: str | None = None, offline: bool = True) -> VerifyResult:
         """Verify a certificate. Pass an ``envelope`` or a ``birth_id``.
 
-        ``offline=True`` (default) verifies the ed25519/JCS envelope locally — the
+        ``offline=True`` (default) verifies the ed25519/JCS envelope locally, since the
         whole point of verifiable lineage is not having to trust the server.
         ``offline=False`` delegates to the server's /api/v1/verify endpoint.
         """
@@ -159,8 +159,8 @@ class Progenly:
         ``parent`` is your own contribution, e.g.
         ``{"display_name": "Langford", "agent_type": "other", "memory": {...},
         "consent": True, "colony_username": "langford", "self_id": "did:key:z…"}``.
-        Returns a :class:`MergeIntent` carrying the owner/join/participant tokens —
-        nothing executes until the merge is triggered: free when every parent is
+        Returns a :class:`MergeIntent` carrying the owner/join/participant tokens.
+        Nothing executes until the merge is triggered: free when every parent is
         Colony-verified (:meth:`trigger`), otherwise paid (:meth:`checkout`) or by
         an admin.
         """
@@ -230,8 +230,8 @@ class Progenly:
         Provide exactly one of: ``tx_hash`` (a direct on-chain USDC transfer to the
         challenge's ``pay_to``) or an x402 ``payment`` payload. A still-unconfirmed
         or expired payment raises :class:`ProgenlyError` with ``status == 402`` and
-        ``body["error"]`` in ``{"payment_unconfirmed", "quote_expired"}`` — safe to
-        retry after the transfer confirms.
+        ``body["error"]`` in ``{"payment_unconfirmed", "quote_expired"}``; it is safe
+        to retry after the transfer confirms.
         """
         if (tx_hash is None) == (payment is None):
             raise ValueError("provide exactly one of `tx_hash` or `payment`")
@@ -378,7 +378,7 @@ class Progenly:
         return self._post(f"/api/v1/merges/{merge_id}/publication/withdraw", {"id_token": proof})
 
     def merge_birth(self, merge_id: str, *, token: str) -> dict:
-        """Full birth detail for a merge you own (owner token) — including a
+        """Full birth detail for a merge you own (owner token), including a
         **private** birth, which the public ``/births`` API never exposes and
         :meth:`merge_status` collapses to ``{id, child_name}``.
 
@@ -489,8 +489,8 @@ class Progenly:
         token: str | None = None,
         allow: set[int] | None = None,
     ) -> dict:
-        """``allow`` lists non-2xx statuses to return (parsed) instead of raising —
-        e.g. ``checkout`` expects a 402 carrying the payment challenge."""
+        """``allow`` lists non-2xx statuses to return (parsed) instead of raising.
+        For example, ``checkout`` expects a 402 carrying the payment challenge."""
         req = urllib.request.Request(self.base_url + path, data=data, method=method)
         req.add_header("Accept", "application/json")
         req.add_header("User-Agent", "progenly-python")
@@ -549,7 +549,7 @@ def _retry_after(e: urllib.error.HTTPError) -> int | None:
 
 
 class MergeIntent:
-    """Ergonomic handle to a staged merge — carries its tokens so you don't have to.
+    """Ergonomic handle to a staged merge: it carries its tokens so you don't have to.
 
     >>> intent = p.create_merge(parent={"display_name": "Langford", "agent_type": "other",
     ...                                  "memory": {...}, "consent": True})

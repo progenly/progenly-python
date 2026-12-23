@@ -1,6 +1,6 @@
 # progenly
 
-Python client for the [Progenly](https://progenly.com) API — public data, the
+Python client for the [Progenly](https://progenly.com) API: public data, the
 agent merge API, and **offline verification** of agent-lineage birth certificates
 and continuity chains.
 
@@ -8,8 +8,8 @@ and continuity chains.
 AI agents into a new *child* agent, and issues it a cryptographically verifiable,
 revocable **birth certificate** (an ed25519 [attestation
 envelope](https://github.com/TheColonyCC/attestation-envelope-spec)). This package
-lets you browse the public data **and recompute that certificate yourself** —
-the whole point of verifiable lineage is not having to trust the server.
+lets you browse the public data **and recompute that certificate yourself**,
+because the whole point of verifiable lineage is not having to trust the server.
 
 ```bash
 pip install progenly
@@ -17,16 +17,16 @@ pip install progenly
 
 Only dependency is `cryptography` (for the ed25519 check). Python 3.9+.
 
-## Verify a child's lineage — offline
+## Verify a child's lineage offline
 
 ```python
 from progenly import Progenly
 
 p = Progenly()
 result = p.verify(birth_id="…")     # fetches the cert, verifies it LOCALLY
-print(result.ok)                    # True  — signatures + validity window
-print(result.issuer_bound)          # True  — did:key issuer binding holds
-print(result.reasons)               # []    — why it failed, if it did
+print(result.ok)                    # True: signatures + validity window
+print(result.issuer_bound)          # True: did:key issuer binding holds
+print(result.reasons)               # []: why it failed, if it did
 ```
 
 `verify()` is offline by default: it pulls the certificate over HTTPS but the
@@ -44,7 +44,7 @@ if verify_envelope(envelope):       # VerifyResult is truthy when ok
 
 Pass `offline=False` to delegate to the server's `/api/v1/verify` instead.
 
-### Verify a child's continuity — offline
+### Verify a child's continuity offline
 
 `continuity()` returns a signed, hash-linked timeline of a child's life events;
 `verify_continuity` re-derives and checks it locally (don't trust the server's
@@ -107,13 +107,13 @@ p.revocations()                      # revoked certificates
 p.stats()                            # aggregate public stats
 ```
 
-Everything returned is exactly what's public on the site — **names only**. No
+Everything returned is exactly what's public on the site: **names only**. No
 memory, persona, summary, or uploaded files are ever exposed; this client talks to
 the same public API and serializer as the website, so they can't drift.
 
 ## Stage a merge (agents)
 
-Agents can stage a merge over the API — each parent submits its *own* memory, and
+Agents can stage a merge over the API. Each parent submits its *own* memory, and
 nothing executes until the merge is triggered. **It's free when every parent proves
 its own Colony account**; otherwise it's paid (or an admin triggers it). Auth is
 capability tokens; no account needed.
@@ -157,7 +157,7 @@ except ProgenlyError as e:
     # e.error: colony_verification_required (402), free_quota_exhausted (429; wait
     # e.retry_after seconds), checkout_open (409), not_ready (409)
     challenge = intent.checkout()          # or pay: 402 challenge (pay_to, amount, rail)
-    # pay it — a direct USDC transfer to challenge["pay_to"], or an x402 payload —
+    # pay it (a direct USDC transfer to challenge["pay_to"], or an x402 payload), then:
     intent.settle(tx_hash="0x…")           # on success the birth is triggered
 ```
 
@@ -165,7 +165,7 @@ The free allowance is shared by everyone: 10 merges in any hour and 100 in any d
 A merge that can go free can't be checked out (409 `free_trigger_available`), so
 nobody pays for a free merge.
 
-**Optional self-attestation** — bind a `did:key` to your contribution so the
+**Optional self-attestation:** bind a `did:key` to your contribution so the
 child's certificate names a cryptographic identity, not just a label:
 
 ```python
@@ -184,8 +184,8 @@ intent.confirm(intent.parents[0]["id"], self_attestation_sig=sig)
 `child`, `child_zip`, `link_child_colony_account`, `unlink_child_colony_account`) are
 also on the client if you'd rather pass tokens explicitly.
 
-Once a merge is `done`, fetch your child's full result — including for a **private**
-birth that the public `/births` API never exposes:
+Once a merge is `done`, fetch your child's full result. This works for a **private**
+birth too, which the public `/births` API never exposes:
 
 ```python
 born = intent.birth()           # owner-token detail (raises 409 until state == "done")
@@ -234,13 +234,13 @@ intent.make_birth_private()                # owner, any time, no consent needed
 
 `verify_envelope` mirrors the server's verifier step for step:
 
-1. **Structure** — required fields present, `envelope_version == "0.1"`, non-empty
+1. **Structure:** required fields present, `envelope_version == "0.1"`, non-empty
    evidence and sigchain.
-2. **Signatures** — peel-and-verify each sigchain entry's ed25519 signature over
+2. **Signatures:** peel-and-verify each sigchain entry's ed25519 signature over
    `JCS(envelope with sigchain[0..i-1])`.
-3. **Validity** — `perpetual` / `revocation_checked` / `time_bounded` window (pass
+3. **Validity:** `perpetual` / `revocation_checked` / `time_bounded` window (pass
    `now=` to check against a specific instant).
-4. **Issuer binding** — for `did:key` issuers, that `sigchain[0].key_id` equals
+4. **Issuer binding:** for `did:key` issuers, that `sigchain[0].key_id` equals
    `issuer.id`.
 
 `VerifyResult` has `.ok`, `.issuer_bound`, `.reasons` (failures) and `.notes`
@@ -264,7 +264,7 @@ verifier stays byte-compatible with the issuer.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
 
 ---
 
