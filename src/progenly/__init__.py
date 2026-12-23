@@ -2,15 +2,16 @@
 
     from progenly import Progenly
     p = Progenly()
-    print(p.verify(birth_id="...").ok)   # verified locally, with no trust in the server
+    print(p.verify(birth_id="...", check_revocation=True).status)  # verified locally: "valid"
     for birth in p.iter_births():
         print(birth["child_name"])
 """
 from .attest import did_key_from_seed, generate_keypair, sign_attestation
-from .client import MergeIntent, Progenly, ProgenlyError
+from .client import ColonySignInError, MergeIntent, Progenly, ProgenlyError
 from .webhook import EVENT_HEADER, SIGNATURE_HEADER, parse_webhook, verify_webhook
 from .verify import (
     CONTINUITY_GENESIS,
+    REVOCATION_STATES,
     VerifyResult,
     canonicalize,
     certificate_hash,
@@ -20,12 +21,14 @@ from .verify import (
     verify_envelope,
 )
 
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 __all__ = [
     "Progenly",
     "MergeIntent",
     "ProgenlyError",
+    "ColonySignInError",
     "VerifyResult",
+    "REVOCATION_STATES",
     "verify_envelope",
     "verify_continuity",
     "CONTINUITY_GENESIS",
