@@ -88,8 +88,8 @@ def _sign_in_error(e: urllib.error.HTTPError, path: str, *, supplied_session: bo
     try:
         raw = e.read()
         body = json.loads(raw) if raw else {}
-    except (ValueError, AttributeError, TypeError, OSError):
-        body = {}
+    except (AttributeError, OSError, ValueError, TypeError, KeyError):
+        body = {}  # no body, body unreadable (fp=None: KeyError on 3.9), or not JSON
     if not isinstance(body, dict):
         body = {}
     detail = body.get("detail")
