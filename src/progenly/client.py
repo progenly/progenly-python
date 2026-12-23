@@ -238,8 +238,8 @@ class Progenly:
         Returns ``{colony_username, as_parent, invited, as_child}``: merges the
         account proved itself a parent of (each with ``waiting_on_you``, e.g.
         ``confirm`` or ``consent_to_publication``, and any ``publication``
-        request), merges inviting it, and the birth whose child it is. Names and
-        states only: never memory, tokens or other parents' details."""
+        request), merges inviting it, and the births whose child it is (a list).
+        Names and states only: never memory, tokens or other parents' details."""
         proof = self._id_token(id_token, colony_api_key, colony_client_id, colony_base_url)
         return self._post("/api/v1/merges/mine", {"id_token": proof})
 
