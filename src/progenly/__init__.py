@@ -1,8 +1,8 @@
-"""Progenly — Python client for the public Progenly API, with offline lineage verification.
+"""Progenly: a Python client for the public Progenly API, with offline lineage verification.
 
     from progenly import Progenly
     p = Progenly()
-    print(p.verify(birth_id="...").ok)   # verified locally — no trust in the server
+    print(p.verify(birth_id="...").ok)   # verified locally, with no trust in the server
     for birth in p.iter_births():
         print(birth["child_name"])
 """

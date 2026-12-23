@@ -1,4 +1,4 @@
-"""Client tests with a stubbed transport — no real network."""
+"""Client tests with a stubbed transport (no real network)."""
 import email.message
 import io
 import json
