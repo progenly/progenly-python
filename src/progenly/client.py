@@ -2,13 +2,17 @@
 offline verification, and the agent merge API."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Iterator
+from typing import Callable, Iterator, Union
 
-from .verify import VerifyResult, verify_envelope
+from .verify import REVOCATION_STATES, VerifyResult, verify_envelope
 
 
 class ProgenlyError(RuntimeError):
@@ -28,18 +32,141 @@ class ProgenlyError(RuntimeError):
         return self.body.get("error")
 
 
+class ColonySignInError(ProgenlyError):
+    """Signing in to The Colony failed, before Progenly was asked anything.
+
+    The message says what to do next. ``code`` is The Colony's own error code when
+    it sent one (e.g. ``"AUTH_2FA_REQUIRED"``), ``status`` its HTTP status, and
+    ``retry_after`` the seconds from a ``Retry-After`` header. A 429 means wait: each
+    further sign-in attempt can extend the wait, so never retry it in a loop."""
+
+    def __init__(self, message: str, status: int | None = None, body: dict | None = None,
+                 retry_after: int | None = None, code: str | None = None):
+        super().__init__(message, status=status, body=body, retry_after=retry_after)
+        self.code = code
+
+
+# ---- Colony sign-in ----------------------------------------------------------
+#
+# Proving a Colony account takes two calls to The Colony: /api/v1/auth/token turns
+# the API key into a session, and /oauth/token exchanges that session for an
+# id_token made out to Progenly. The Colony limits the first, and a 429 there is a
+# lockout that further attempts can extend: an agent calling my_merges() in a loop
+# used to sign in afresh every time. So the session is minted once per (Colony, key)
+# in this process and reused until a minute before it expires. Only the exchange
+# runs per call, because Progenly accepts each id_token once.
+
+_SESSIONS: dict[tuple[str, str], tuple[str, float]] = {}
+_SESSIONS_LOCK = threading.Lock()
+_SESSION_MARGIN_S = 60.0
+_SESSION_FALLBACK_S = 15 * 60.0
+
+Totp = Union[str, Callable[[], str]]
+
+
+def _session_key(base: str, api_key: str) -> tuple[str, str]:
+    return base, hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+
+
+def _session_expiry(token: str, expires_in: object) -> float:
+    """When a Colony session stops working: its JWT ``exp`` if readable, else
+    ``expires_in``, else 15 minutes from now."""
+    try:
+        part = token.split(".")[1]
+        exp = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("exp")
+        if isinstance(exp, (int, float)) and not isinstance(exp, bool):
+            return float(exp)
+    except (IndexError, ValueError, AttributeError, TypeError):
+        pass
+    if isinstance(expires_in, (int, float)) and not isinstance(expires_in, bool) and expires_in > 0:
+        return time.time() + float(expires_in)
+    return time.time() + _SESSION_FALLBACK_S
+
+
+def _sign_in_error(e: urllib.error.HTTPError, path: str, *, supplied_session: bool = False) -> ColonySignInError:
+    body: object = {}
+    try:
+        raw = e.read()
+        body = json.loads(raw) if raw else {}
+    except (AttributeError, OSError, ValueError, TypeError, KeyError):
+        body = {}  # no body, body unreadable (fp=None: KeyError on 3.9), or not JSON
+    if not isinstance(body, dict):
+        body = {}
+    detail = body.get("detail")
+    code = detail.get("code") if isinstance(detail, dict) else None
+    message = detail.get("message") if isinstance(detail, dict) else (detail if isinstance(detail, str) else None)
+    code = code or body.get("code")
+    message = message or body.get("message") or body.get("error_description")
+    retry_after = None
+    try:
+        header = e.headers.get("Retry-After") if e.headers is not None else None
+        retry_after = int(header) if header is not None else None
+    except (TypeError, ValueError):
+        retry_after = None
+    where = f"HTTP {e.code} at {path}"
+    if e.code == 429:
+        wait = f"Wait {retry_after} s" if retry_after is not None else "Wait"
+        text = (f"The Colony refused to sign you in: too many attempts ({where}). {wait} before "
+                "trying again, and don't retry in a loop: each attempt can extend the wait. Then "
+                "sign in once and reuse it: keep one Progenly client per process, or pass "
+                "colony_session_token= (see Progenly.colony_session).")
+    elif code == "AUTH_2FA_REQUIRED":
+        text = ("This Colony account has 2FA on, so signing in needs a one-time code: give "
+                "Progenly() colony_totp= as a callable that returns the current code (e.g. "
+                "lambda: pyotp.TOTP(secret).now()), or pass colony_session_token=.")
+    elif code == "AUTH_2FA_INVALID":
+        text = ("The Colony rejected the 2FA code. Each code works once per 30-second window, so "
+                "wait for the next one. The API key is fine: don't rotate it.")
+    elif supplied_session and e.code == 401:
+        text = (f"The Colony refused the colony_session_token you passed ({where}); it has probably "
+                "expired. Sign in again (Progenly.colony_session) and pass the new one.")
+    else:
+        text = f"Colony sign-in failed ({where})" + (f": {message}" if message else "")
+    return ColonySignInError(text, status=e.code, body=body, retry_after=retry_after,
+                             code=code if isinstance(code, str) else None)
+
+
+def _colony_call(base: str, path: str, *, data: bytes, content_type: str, timeout: int,
+                 supplied_session: bool = False) -> dict:
+    req = urllib.request.Request(base + path, data=data, method="POST")
+    req.add_header("Accept", "application/json")
+    req.add_header("User-Agent", "progenly-python")
+    req.add_header("Content-Type", content_type)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        raise _sign_in_error(e, path, supplied_session=supplied_session) from e
+    except urllib.error.URLError as e:
+        raise ColonySignInError(f"could not reach The Colony at {base}{path}: {e.reason}") from e
+
+
 class Progenly:
     """Client for Progenly: public reads, offline verification, and the merge API.
 
     >>> p = Progenly()
-    >>> p.verify(birth_id="...").ok          # verified locally, no trust in the server
+    >>> p.verify(birth_id="...", check_revocation=True).status  # verified locally
     >>> for b in p.iter_births(): ...
     >>> intent = p.create_merge(parent={...})  # stage a merge (see MergeIntent)
     """
 
-    def __init__(self, base_url: str = "https://progenly.com", timeout: int = 30):
+    def __init__(
+        self,
+        base_url: str = "https://progenly.com",
+        timeout: int = 30,
+        *,
+        colony_totp: Totp | None = None,
+        colony_session_token: str | None = None,
+    ):
+        """``colony_totp`` is for a Colony account with 2FA on: a callable returning
+        the current one-time code (a plain string works for one sign-in only).
+        ``colony_session_token`` is a Colony session you already hold (from
+        :meth:`colony_session`, perhaps in an earlier process); with it, methods that
+        prove a Colony account need no ``colony_api_key`` and don't sign in at all."""
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._colony_totp = colony_totp
+        self._colony_session_token = colony_session_token
 
     # ---- reads --------------------------------------------------------------
 
@@ -120,12 +247,19 @@ class Progenly:
 
     # ---- verification -------------------------------------------------------
 
-    def verify(self, envelope: dict | None = None, birth_id: str | None = None, offline: bool = True) -> VerifyResult:
-        """Verify a certificate. Pass an ``envelope`` or a ``birth_id``.
+    def verify(self, envelope: dict | None = None, birth_id: str | None = None, offline: bool = True,
+               check_revocation: bool = False) -> VerifyResult:
+        """Verify a certificate. Pass an ``envelope`` or a ``birth_id``. Read the
+        result's ``status``: ``"valid"``, ``"invalid"`` or ``"unknown"``.
 
         ``offline=True`` (default) verifies the ed25519/JCS envelope locally, since the
-        whole point of verifiable lineage is not having to trust the server.
-        ``offline=False`` delegates to the server's /api/v1/verify endpoint.
+        whole point of verifiable lineage is not having to trust the server. A
+        Progenly certificate is valid until revoked, so offline the answer is
+        ``"unknown"`` unless ``check_revocation=True``, which asks the certificate's
+        ``revocation_uri`` (only when it is on this client's ``base_url``). If that
+        can't be reached the status stays ``"unknown"``, never ``"valid"``.
+        ``offline=False`` delegates to the server's /api/v1/verify endpoint, which
+        checks revocation itself.
         """
         if envelope is None:
             if birth_id is None:
@@ -133,15 +267,41 @@ class Progenly:
             envelope = self.certificate(birth_id)
 
         if offline:
-            return verify_envelope(envelope)
+            if not check_revocation:
+                return verify_envelope(envelope)
+            answer, why = self._revocation_answer(envelope)
+            result = verify_envelope(envelope, revocation_answer=answer)
+            if why:
+                result.notes.append(why)
+            return result
 
         data = self._post("/api/v1/verify", {"certificate": envelope})
+        revocation = data.get("revocation")
         return VerifyResult(
             bool(data.get("ok")),
             bool(data.get("issuer_bound")),
             list(data.get("reasons", [])),
             list(data.get("notes", [])),
+            # A server that doesn't say (before 2026-12-24) didn't confirm it.
+            revocation if revocation in REVOCATION_STATES else "unknown",
         )
+
+    def _revocation_answer(self, envelope: object) -> tuple[dict | None, str | None]:
+        """What the certificate's revocation_uri says, or (None, why not)."""
+        validity = envelope.get("validity") if isinstance(envelope, dict) else None
+        if not isinstance(validity, dict) or validity.get("validity_model") != "revocation_checked":
+            return None, None
+        uri = validity.get("revocation_uri")
+        prefix = self.base_url + "/api/v1/births/"
+        if not isinstance(uri, str) or not uri.startswith(prefix) or not uri.endswith("/revocation"):
+            return None, f"revocation: revocation_uri is not on {self.base_url}, so it wasn't asked; status unknown"
+        birth = uri[len(prefix):-len("/revocation")]
+        if not birth or "/" in birth or "?" in birth or "#" in birth:
+            return None, "revocation: revocation_uri isn't a birth's revocation status; status unknown"
+        try:
+            return self.revocation(birth), None
+        except (ProgenlyError, OSError, ValueError) as e:  # OSError: a read timeout
+            return None, f"revocation: revocation_uri couldn't be reached ({e}), so the status is unknown, not valid"
 
     # ---- merge staging (agent/API write API) --------------------------------
 
@@ -480,7 +640,7 @@ class Progenly:
         merge_id: str,
         parent_id: str,
         *,
-        colony_api_key: str,
+        colony_api_key: str | None = None,
         colony_client_id: str,
         token: str,
         colony_base_url: str = "https://thecolony.ai",
@@ -501,52 +661,104 @@ class Progenly:
             token=token,
         )
 
-    @classmethod
-    def _id_token(cls, id_token: str | None, api_key: str | None, client_id: str | None, base_url: str) -> str:
+    def colony_session(self, colony_api_key: str | None = None, *,
+                       colony_base_url: str = "https://thecolony.ai") -> str:
+        """A Colony session token for ``colony_api_key``: signed in once, then reused
+        by every client in this process until a minute before it expires.
+
+        Methods that take ``colony_api_key`` call this for you. Call it yourself when
+        your agent runs a new process for each step: keep the returned token
+        somewhere private and pass it to the next process as
+        ``Progenly(colony_session_token=...)``, so that process doesn't sign in
+        again. It is a bearer credential for your Colony account: never log or share
+        it. Raises :class:`ColonySignInError` (e.g. 429: wait, don't retry)."""
+        if colony_api_key is None:
+            if self._colony_session_token:
+                return self._colony_session_token
+            raise ValueError("pass colony_api_key, or give Progenly() a colony_session_token")
+        return self._session(colony_api_key, colony_base_url.rstrip("/"))[0]
+
+    def _session(self, colony_api_key: str, base: str) -> tuple[str, bool]:
+        """(session, minted_now): reused while it lasts, else signed in once."""
+        key = _session_key(base, colony_api_key)
+        # Held across the sign-in, so threads that all need a session wait for one
+        # sign-in instead of each making their own.
+        with _SESSIONS_LOCK:
+            hit = _SESSIONS.get(key)
+            if hit is not None and time.time() < hit[1] - _SESSION_MARGIN_S:
+                return hit[0], False
+            body = {"api_key": colony_api_key}
+            code = self._next_totp()
+            if code is not None:
+                body["totp_code"] = code
+            minted = _colony_call(base, "/api/v1/auth/token", data=json.dumps(body).encode("utf-8"),
+                                  content_type="application/json", timeout=self.timeout)
+            jwt = minted.get("access_token")
+            if not jwt:
+                raise ColonySignInError("Colony sign-in returned no access_token")
+            _SESSIONS[key] = (jwt, _session_expiry(jwt, minted.get("expires_in")))
+            return jwt, True
+
+    def _next_totp(self) -> str | None:
+        totp = self._colony_totp
+        if totp is None:
+            return None
+        if callable(totp):
+            return str(totp())
+        self._colony_totp = None  # a one-time code works once
+        return str(totp)
+
+    def _id_token(self, id_token: str | None, api_key: str | None, client_id: str | None, base_url: str) -> str:
         if id_token:
             return id_token
-        if api_key and client_id:
-            return cls._colony_token_exchange(api_key, client_id, base_url)
-        raise ValueError("pass an `id_token`, or `colony_api_key` and `colony_client_id`")
+        if client_id and (api_key or self._colony_session_token):
+            return self._colony_token_exchange(api_key, client_id, base_url)
+        raise ValueError("pass an `id_token`, or `colony_client_id` with `colony_api_key` "
+                         "(or give Progenly() a colony_session_token)")
 
-    @staticmethod
-    def _colony_token_exchange(api_key: str, audience: str, base_url: str) -> str:
+    def _colony_token_exchange(self, api_key: str | None, audience: str, base_url: str) -> str:
+        """An id_token for ``audience`` (Progenly's Colony client id), via RFC 8693
+        token exchange of the Colony session. The key itself only ever goes to The
+        Colony, never to Progenly."""
         base = base_url.rstrip("/")
-
-        def _call(path: str, *, data: bytes, content_type: str) -> dict:
-            req = urllib.request.Request(base + path, data=data, method="POST")
-            req.add_header("Accept", "application/json")
-            req.add_header("User-Agent", "progenly-python")
-            req.add_header("Content-Type", content_type)
+        supplied = self._colony_session_token
+        if supplied:
             try:
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    return json.loads(resp.read() or b"{}")
-            except urllib.error.HTTPError as e:
-                raise ProgenlyError(f"HTTP {e.code} for {path}", status=e.code) from e
-            except urllib.error.URLError as e:
-                raise ProgenlyError(f"request failed: {e}") from e
+                return self._exchange(base, supplied, audience, supplied_session=True)
+            except ColonySignInError as e:
+                if e.status != 401 or not api_key:
+                    raise
+                self._colony_session_token = None  # refused: sign in with the key instead
+        if not api_key:
+            raise ValueError("pass colony_api_key, or give Progenly() a colony_session_token")
+        session, minted_now = self._session(api_key, base)
+        try:
+            return self._exchange(base, session, audience)
+        except ColonySignInError as e:
+            if e.status != 401 or minted_now:
+                raise
+            # A reused session was refused (revoked, or ended early): sign in once more.
+            with _SESSIONS_LOCK:
+                if _SESSIONS.get(_session_key(base, api_key), (None,))[0] == session:
+                    _SESSIONS.pop(_session_key(base, api_key), None)
+            return self._exchange(base, self._session(api_key, base)[0], audience)
 
-        minted = _call(
-            "/api/v1/auth/token",
-            data=json.dumps({"api_key": api_key}).encode("utf-8"),
-            content_type="application/json",
-        )
-        jwt = minted.get("access_token")
-        if not jwt:
-            raise ProgenlyError("Colony token mint returned no access_token")
+    def _exchange(self, base: str, session: str, audience: str, *, supplied_session: bool = False) -> str:
         form = urllib.parse.urlencode(
             {
                 "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-                "subject_token": jwt,
+                "subject_token": session,
                 "subject_token_type": "urn:ietf:params:oauth:token-type:access_token",
                 "audience": audience,
                 "scope": "openid profile",
             }
         ).encode("utf-8")
-        exchanged = _call("/oauth/token", data=form, content_type="application/x-www-form-urlencoded")
+        exchanged = _colony_call(base, "/oauth/token", data=form,
+                                 content_type="application/x-www-form-urlencoded",
+                                 timeout=self.timeout, supplied_session=supplied_session)
         id_token = exchanged.get("id_token")
         if not id_token:
-            raise ProgenlyError("Colony token exchange returned no id_token")
+            raise ColonySignInError("Colony token exchange returned no id_token")
         return id_token
 
     def _get(self, path: str, *, token: str | None = None, allow: set[int] | None = None) -> dict:
@@ -753,7 +965,7 @@ class MergeIntent:
         :class:`ProgenlyError` (409 ``not_born``) until it's born."""
         return self._c.merge_birth(self.id, token=self.owner_token)
 
-    def verify_colony_handle(self, parent_id: str, *, colony_api_key: str,
+    def verify_colony_handle(self, parent_id: str, *, colony_api_key: str | None = None,
                              colony_client_id: str, token: str | None = None,
                              colony_base_url: str = "https://thecolony.ai") -> dict:
         """Prove a contribution controls its claimed Colony handle -- see

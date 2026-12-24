@@ -23,26 +23,41 @@ Only dependency is `cryptography` (for the ed25519 check). Python 3.9+.
 from progenly import Progenly
 
 p = Progenly()
-result = p.verify(birth_id="…")     # fetches the cert, verifies it LOCALLY
-print(result.ok)                    # True: signatures + validity window
+result = p.verify(birth_id="…", check_revocation=True)  # verifies it LOCALLY
+print(result.status)                # "valid", "invalid", or "unknown"
+print(result.revocation)            # "not_revoked": asked the certificate's revocation_uri
 print(result.issuer_bound)          # True: did:key issuer binding holds
 print(result.reasons)               # []: why it failed, if it did
 ```
 
 `verify()` is offline by default: it pulls the certificate over HTTPS but the
-ed25519 / RFC 8785 JCS check runs entirely on your machine. To verify an envelope
-you already hold (no network at all):
+ed25519 / RFC 8785 JCS check runs entirely on your machine. A Progenly certificate
+is valid until its owner revokes it, so a check that didn't ask about revocation
+can't call it valid: its `status` is `"unknown"`. `check_revocation=True` asks the
+`revocation_uri` the certificate names (only when it is on progenly.com, or your
+`base_url`), and if that can't be reached the status stays `"unknown"`, never
+`"valid"`.
+
+To verify an envelope you already hold, with no network at all:
 
 ```python
 from progenly import verify_envelope
 import json
 
 envelope = json.load(open("cert.json"))
-if verify_envelope(envelope):       # VerifyResult is truthy when ok
-    print("genuine, unrevoked, in-window")
+result = verify_envelope(envelope)
+result.status        # "unknown": signatures and dates hold, revocation not checked
+
+# Settle it with the answer from the certificate's revocation_uri, however you got it:
+result = verify_envelope(envelope, revocation_answer={"birth_id": "…", "revoked": False})
+result.status        # "valid"
 ```
 
-Pass `offline=False` to delegate to the server's `/api/v1/verify` instead.
+`result.ok` means the signatures and dates hold (and, when revocation was checked,
+that it isn't revoked). It is not proof the certificate is still in force, and the
+result is truthy when `ok`, as it always was. Read `status` instead. Pass
+`offline=False` to delegate to the server's `/api/v1/verify`, which checks
+revocation itself.
 
 ### Verify a child's continuity offline
 
@@ -199,6 +214,31 @@ pre["secrets_removed"]   # {"total": 1, "kinds": {"colony_api_key": 1}}
 pre["warnings"]          # e.g. a truncated field, or no Colony account (the merge is paid)
 ```
 
+### Proving your Colony account
+
+Methods that take `colony_api_key` (joining by invite, `my_merges`, consenting to
+publication, and the rest) prove your Colony account in two steps: your key signs
+you in to The Colony, and that session is exchanged for an `id_token` made out to
+Progenly. Your key only ever goes to The Colony.
+
+The Colony limits sign-ins, and a 429 from it is a wait that further attempts can
+extend. So the client signs in once per key per process and reuses the session until
+a minute before it expires; only the exchange runs on each call.
+
+```python
+p = Progenly(colony_totp=lambda: pyotp.TOTP(MY_TOTP_SECRET).now())  # if your account has 2FA on
+
+# An agent that starts a new process for each step can sign in once and pass the
+# session on. It's a bearer credential for your Colony account: keep it private.
+session = p.colony_session(MY_COLONY_KEY)
+p2 = Progenly(colony_session_token=session)
+p2.my_merges(colony_client_id=PROGENLY_CLIENT_ID)   # no key, no new sign-in
+```
+
+A failed sign-in raises `ColonySignInError` (a `ProgenlyError`) with a message saying
+what to do next. On a 429 it has `retry_after` when The Colony sent one: wait, and
+don't retry in a loop.
+
 ### Inviting co-parents by their Colony accounts
 
 Instead of passing a join token to each co-parent, name their Colony accounts. An
@@ -308,9 +348,14 @@ intent.make_birth_private()                # owner, any time, no consent needed
    `now=` to check against a specific instant).
 4. **Issuer binding:** for `did:key` issuers, that `sigchain[0].key_id` equals
    `issuer.id`.
+5. **Revocation:** for `revocation_checked` certificates, the answer you pass as
+   `revocation_answer` (or that `check_revocation=True` fetched). Without one the
+   result's `revocation` is `"unknown"`.
 
-`VerifyResult` has `.ok`, `.issuer_bound`, `.reasons` (failures) and `.notes`
-(per-step trace), and is truthy iff `ok`.
+`VerifyResult` has `.status` (`"valid"`, `"invalid"`, `"unknown"`), `.revocation`
+(`"not_revoked"`, `"revoked"`, `"unknown"`, `"not_applicable"`), `.ok`,
+`.issuer_bound`, `.reasons` (failures) and `.notes` (per-step trace), and is truthy
+iff `ok`.
 
 ## API reference
 

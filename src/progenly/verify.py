@@ -24,16 +24,37 @@ _ED25519_MULTICODEC = b"\xed\x01"
 _REQUIRED = ("issuer", "subject", "witnessed_claim", "evidence", "validity", "sigchain")
 
 
+#: What a result knows about revocation. ``unknown``: the certificate is valid until
+#: revoked and nobody asked its revocation_uri (or it couldn't be reached), so it may
+#: have been revoked. ``not_applicable``: its validity doesn't depend on revocation.
+REVOCATION_STATES = ("not_revoked", "revoked", "unknown", "not_applicable")
+
+
 @dataclass
 class VerifyResult:
-    """The verdict. ``ok`` = signatures + validity; ``issuer_bound`` = did:key binding."""
+    """The verdict.
+
+    Read :attr:`status` first: ``"valid"``, ``"invalid"``, or ``"unknown"`` when the
+    signatures and dates hold but revocation wasn't confirmed. ``ok`` = signatures +
+    validity window only (and not revoked, when that was checked); a ``True`` ``ok``
+    is not proof the certificate is still in force. ``issuer_bound`` = did:key
+    binding. ``revocation`` is one of :data:`REVOCATION_STATES`.
+    """
 
     ok: bool
     issuer_bound: bool
     reasons: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    revocation: str = "not_applicable"
+
+    @property
+    def status(self) -> str:
+        if not self.ok:
+            return "invalid"
+        return "unknown" if self.revocation == "unknown" else "valid"
 
     def __bool__(self) -> bool:
+        # Unchanged since 0.1: truthy iff ``ok``. Prefer ``status == "valid"``.
         return self.ok
 
 
@@ -76,8 +97,16 @@ def _parse_ts(s: str) -> _dt.datetime:
     return _dt.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
 
 
-def verify_envelope(envelope: object, now: _dt.datetime | None = None) -> VerifyResult:
-    """Verify a certificate envelope offline. Returns a :class:`VerifyResult`."""
+def verify_envelope(envelope: object, now: _dt.datetime | None = None,
+                    revocation_answer: dict | None = None) -> VerifyResult:
+    """Verify a certificate envelope offline. Returns a :class:`VerifyResult`.
+
+    A certificate whose ``validity_model`` is ``revocation_checked`` stays valid
+    until revoked, so this alone can't say it is valid: its ``status`` is
+    ``"unknown"``. Pass ``revocation_answer``, the JSON its ``validity.revocation_uri``
+    returned (``{"revoked": false, ...}``), to settle it, or use
+    ``Progenly().verify(..., check_revocation=True)``, which asks for you. No network
+    here."""
     reasons: list[str] = []
     notes: list[str] = []
 
@@ -101,7 +130,31 @@ def verify_envelope(envelope: object, now: _dt.datetime | None = None) -> Verify
     sig_ok = _verify_sigchain(envelope, chain, reasons, notes)
     val_ok = _verify_validity(envelope["validity"], now or _dt.datetime.now(_dt.timezone.utc), reasons, notes)
     issuer_bound = _issuer_binding(chain[0], envelope["issuer"], notes)
-    return VerifyResult(sig_ok and val_ok, issuer_bound, reasons, notes)
+    revocation = _revocation(envelope["validity"], revocation_answer, reasons, notes)
+    ok = sig_ok and val_ok and revocation != "revoked"
+    return VerifyResult(ok, issuer_bound, reasons, notes, revocation)
+
+
+def _revocation(validity: object, answer: dict | None, reasons: list[str], notes: list[str]) -> str:
+    if not isinstance(validity, dict) or validity.get("validity_model") != "revocation_checked":
+        return "not_applicable"
+    if answer is None:
+        notes.append("revocation: not checked, so the status is unknown, not valid")
+        return "unknown"
+    uri = str(validity.get("revocation_uri", ""))
+    birth = answer.get("birth_id") if isinstance(answer, dict) else None
+    revoked = answer.get("revoked") if isinstance(answer, dict) else None
+    if isinstance(birth, str) and birth and birth.lower() not in uri.lower():
+        notes.append("revocation: the answer given is for another birth, so the status is unknown")
+        return "unknown"
+    if revoked is True:
+        reasons.append("revoked: the owner revoked this birth certificate")
+        return "revoked"
+    if revoked is False:
+        notes.append("revocation: not revoked, per revocation_uri")
+        return "not_revoked"
+    notes.append("revocation: the answer given has no true/false 'revoked', so the status is unknown")
+    return "unknown"
 
 
 def _verify_sigchain(envelope: dict, chain: list, reasons: list[str], notes: list[str]) -> bool:
@@ -143,7 +196,7 @@ def _verify_validity(validity: object, now: _dt.datetime, reasons: list[str], no
         notes.append("validity: perpetual")
         return True
     if model == "revocation_checked":
-        notes.append("validity: revocation_checked — not confirmed offline")
+        notes.append("validity: revocation_checked, valid until revoked")
         return True
     if model == "time_bounded":
         try:

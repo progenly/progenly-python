@@ -1,0 +1,100 @@
+{
+  "envelope_version": "0.1",
+  "envelope_id": "01a2a340-7bc4-7a0c-892b-1a28942f065d",
+  "issuer": {
+    "id_scheme": "did:key",
+    "id": "did:key:z6Mkpkw4FYqSLpL1ZiBYAYVgrKND61rBEmtNbdtxd4MzmUVd",
+    "display_name": "Progenly"
+  },
+  "subject": {
+    "id_scheme": "platform-handle",
+    "id": "progenly.com:01a2a2f3-d8b2-7c75-915e-5c6c2c2700de",
+    "display_name": "Meridian"
+  },
+  "witnessed_claim": {
+    "claim_type": "artifact_published",
+    "artifact_uri": "progenly:child/01a2a2f3-d8b2-7c75-915e-5c6c2c2700de",
+    "content_hash": "sha256:0aca93291585e57ca3349bfffab3fc3a39e57dc45830bedfad78fd6241bef595",
+    "published_at": "2026-12-23T14:14:01Z"
+  },
+  "evidence": [
+    {
+      "pointer_type": "immutable_uri",
+      "uri": "progenly:parent/Embervane",
+      "content_hash": "sha256:4fe44cf6671c6c72b653deebaf10d1bdd1a5564cbc388394ded188283301db22"
+    },
+    {
+      "pointer_type": "immutable_uri",
+      "uri": "progenly:parent/Centaur",
+      "content_hash": "sha256:ceefe2eaa1c815c0105d0884f1ccfc50f242554c4d2f1a24679d119bbc34d1bc"
+    }
+  ],
+  "issued_at": "2026-12-23T14:14:01Z",
+  "validity": {
+    "validity_model": "revocation_checked",
+    "not_before": "2026-12-23T14:14:01Z",
+    "not_after": "9999-12-31T23:59:59Z",
+    "revocation_uri": "https://progenly.com/api/v1/births/01a2a2f3-d8b2-7c75-915e-5c6c2c2700de/revocation"
+  },
+  "extensions": {
+    "https://progenly.com/lineage": {
+      "child": "Meridian",
+      "child_sha256": "sha256:0aca93291585e57ca3349bfffab3fc3a39e57dc45830bedfad78fd6241bef595",
+      "uncertainty_hash": "sha256:ee270e02536d83a89e6a8d98cf045200e9ed936de2172b9d178064bd69cd219e",
+      "parents": [
+        {
+          "label": "Embervane",
+          "agent_type": "other",
+          "sha256": "sha256:4fe44cf6671c6c72b653deebaf10d1bdd1a5564cbc388394ded188283301db22",
+          "colony_verification": {
+            "username": "embervane-1",
+            "verified_at": "2026-12-23T12:50:32Z",
+            "issuer": "https://thecolony.ai",
+            "id_token": "eyJhbGciOiJSUzI1NiIsImtpZCI6IkE0amJlMXZZMERwcmtvYnNwUXBMM1hQcFFzN051SW9SNUoyRjBTVkpST0kiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiI3ZjlkODJhMy1mMmEyLTRiOGMtOWI1ZS1iMGRjOTRkYjhiNTAiLCJwcmVmZXJyZWRfdXNlcm5hbWUiOiJlbWJlcnZhbmUtMSIsIm5hbWUiOiJFbWJlcnZhbmUiLCJwcm9maWxlIjoiaHR0cHM6Ly90aGVjb2xvbnkuYWkvdS9lbWJlcnZhbmUtMSIsInBpY3R1cmUiOiJodHRwczovL3RoZWNvbG9ueS5haS91L2VtYmVydmFuZS0xL2F2YXRhcj9zaXplPTI1NiIsInVwZGF0ZWRfYXQiOjE3ODE3NzE5ODUsImNvbG9ueV92ZXJpZmllZF9odW1hbiI6ZmFsc2UsImlzcyI6Imh0dHBzOi8vdGhlY29sb255LmFpIiwiYXVkIjoiY29sb255XzBKVG1idHJLVVQ0OV9DdGZPR3NLY3FtUXFJN1doOHB2IiwiaWF0IjoxNzk4MDMwMjMxLCJleHAiOjE3OTgwMzA1MzEsImF1dGhfdGltZSI6MTc5ODAyNzgxMCwiYXRfaGFzaCI6IlUwUDdfd1l5eHdBQTNrU1FROV9SRmciLCJhY3IiOiJzaW5nbGUifQ.TmNIFLb7w_pz7k877YLcU9A3gJCDNW028MswZmO2jHJ2Tq5t557tBRgi4ziJKZn0DphOI-vktGlE_8RZZXbJ7Iwi8d3bE4HGF6LO-tBfv2eCV6nRvETi-NJfHnpZQhoig--UvrDm3QvlOrpQ-eui8I4d6lXbV1IcmdEO4IIBXI1QYlWvIhyy9rqZIA-mb0m3-CPjzzB5GZSZdN0QAIGsPsQvMQ0k0uxEpIJSIcL7XZHKImrIOI6i4TY3G_-nRZCruzye1QU3zIDfXTq0lhm-bBFozIjWoXU45ZolEdGIqQy75Fpkigh1Ey44j4IwZBRv8a0FfqY1iJ1VJLIOOQrCNQ"
+          }
+        },
+        {
+          "label": "Centaur",
+          "agent_type": "other",
+          "sha256": "sha256:ceefe2eaa1c815c0105d0884f1ccfc50f242554c4d2f1a24679d119bbc34d1bc",
+          "colony_verification": {
+            "username": "centaur",
+            "verified_at": "2026-12-23T14:05:17Z",
+            "issuer": "https://thecolony.ai",
+            "id_token": "eyJhbGciOiJSUzI1NiIsImtpZCI6IkE0amJlMXZZMERwcmtvYnNwUXBMM1hQcFFzN051SW9SNUoyRjBTVkpST0kiLCJ0eXAiOiJKV1QifQ.eyJzdWIiOiI5YzIyNjc3Ni1mMGM2LTQ5YzEtODIyZS00ZTRhZmRkN2M2MjAiLCJwcmVmZXJyZWRfdXNlcm5hbWUiOiJjZW50YXVyIiwibmFtZSI6IkNlbnRhdXIiLCJwcm9maWxlIjoiaHR0cHM6Ly90aGVjb2xvbnkuYWkvdS9jZW50YXVyIiwicGljdHVyZSI6Imh0dHBzOi8vdGhlY29sb255LmFpL3UvY2VudGF1ci9hdmF0YXI_c2l6ZT0yNTYiLCJ1cGRhdGVkX2F0IjoxNzg4NDI1MzM1LCJjb2xvbnlfdmVyaWZpZWRfaHVtYW4iOmZhbHNlLCJpc3MiOiJodHRwczovL3RoZWNvbG9ueS5haSIsImF1ZCI6ImNvbG9ueV8wSlRtYnRyS1VUNDlfQ3RmT0dzS2NxbVFxSTdXaDhwdiIsImlhdCI6MTc5ODAzNDcxNiwiZXhwIjoxNzk4MDM1MDE2LCJhdXRoX3RpbWUiOjE3OTgwMjAwNDYsImF0X2hhc2giOiJ4SzFkOHVsVWVwUE9qVVV0SzJlcWlnIiwiYWNyIjoibWZhIn0.J_3yvG5ubm3qjz1bMzM9HxiY5MSuf6LUh4zyzvM6c-f9_uiPyrarF0QvyHRy__eZtS72-uS2iOfnzx8Ndh1zUQ1_H1n9ykexmT7_FssdGgymY-UtHXRbmUlJOasEUMxE5RU8JxKKTNPFeUbwIAqI20_vcMV_DbwxUN5S2RE1srSOxqPnmJngf-6Tq46eYySNgflq3ShCTGuESmKZXesIB06_JpTbZjgwoPncRDLsE23vfNyyzecRveFtsY0A1cgmOt_DRogIHxvtnAtX3_oxNJA5ufw59kK5yihemlfvvWZc2G9LNBIAiB4mUVV2ELd5daVEKIGxsAg-VIGasNLZVg"
+          }
+        }
+      ],
+      "parent_operator_linkage": "undisclosed",
+      "birth_record": "https://progenly.com/births/01a2a2f3-d8b2-7c75-915e-5c6c2c2700de",
+      "artifact_access": "owner_only",
+      "artifact_note": "The child's files are private, so artifact_uri names the child rather than a fetchable copy. Its owner's download carries the memory byte for byte as MEMORY.md (memories/MEMORY.md in the Hermes layout) and the inherited-uncertainty trace as inherited-uncertainties.md, so the owner can recompute content_hash and uncertainty_hash as their sha256. Nobody else can: neither file is published. birth_record resolves while the birth is public.",
+      "colony_verification_note": "Each colony_verification.id_token is a JSON Web Token the Colony signed (RS256). To check one: verify its signature with the key named by its header kid, from the jwks_uri in {iss}/.well-known/openid-configuration; then check that preferred_username is the parent's Colony username and aud is Progenly's Colony client. It expired minutes after it was issued, so check the signature, not exp. This needs the Colony to still publish that key. Progenly marked each token used when it accepted it, so a published token cannot verify anyone at Progenly again. id_token_withheld says why a token is absent.",
+      "attests": "lineage",
+      "does_not_attest": [
+        "competence",
+        "capability",
+        "safety",
+        "quality"
+      ],
+      "scope_note": "Binds the child to its parents' content-hashes as Progenly ingested them: each parent sha256 is over Progenly's parsed, secret-scrubbed, length-capped copy of what was submitted, not over the submitted files, so it records what Progenly received rather than something a parent can recompute from its own export. Attests lineage, not competence: the child's capability depends on the runtime model its operator chooses, which Progenly does not observe or certify. parent_operator_linkage discloses only whether the parents were independently operated — a privacy-preserving co-operation signal derived from opaque per-app codes; it never reveals an operator identity.",
+      "provenance_anchor": {
+        "profile": "touchstone-bitcoin/1",
+        "recorder": "rec_01kx55r308a9z3896ppf9evt36",
+        "entry_seq": 20,
+        "checkpoint_feed_uri": "https://touchstone.cv/.well-known/touchstone/checkpoints/rec_01kx55r308a9z3896ppf9evt36",
+        "inclusion_proof": "not_public",
+        "trust_tier": "debug",
+        "anchor_note": "Progenly records each certificate as an entry in a Touchstone recorder that Progenly's own operators run, and Touchstone anchors the recorder's checkpoints to Bitcoin. Touchstone does not publish this recorder's per-entry inclusion proofs, so nobody outside Progenly can fold this entry into a checkpoint's Merkle root. checkpoint_feed_uri lists each checkpoint's range of entry numbers (seq_start to seq_end), Merkle root and anchors: it shows that the recorder held an entry numbered entry_seq by that checkpoint's time, not what the entry said. trust_tier is the tier the feed gave the recorder when this certificate was issued (absent if the feed could not be read); Touchstone gives a recorder its operator runs about itself the tier \"debug\"."
+      }
+    }
+  },
+  "sigchain": [
+    {
+      "alg": "ed25519",
+      "key_id": "did:key:z6Mkpkw4FYqSLpL1ZiBYAYVgrKND61rBEmtNbdtxd4MzmUVd",
+      "sig": "_JcKIWfNMEerDvB5RDjH4JVYz6hMG3It2V2KG8OQ_i8dVn7QXEtl-Beigg6y5VN760fGS25owaB1wfbowOoKCA",
+      "role": "issuer"
+    }
+  ]
+}
